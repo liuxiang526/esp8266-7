@@ -1,4 +1,8 @@
 """End-to-end tests against real TCP sockets, using an ephemeral loopback port."""
+import sqlite3
+import tempfile
+from pathlib import Path
+from server import snapshot, export
 import socket
 import struct
 import subprocess
@@ -10,8 +14,8 @@ from nodes import DATA, HEART, REG, frame
 
 
 class Gateway(unittest.TestCase):
-    def start(self, port=0):
-        self.server = subprocess.Popen(['./gateway', '127.0.0.1', str(port)],
+    def start(self, port=0, database=None):
+        self.server = subprocess.Popen(['./gateway', '127.0.0.1', str(port)] + ([str(database)] if database else []),
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(self.stop, self.server)
         first = self.server.stdout.readline()
@@ -104,6 +108,31 @@ class Gateway(unittest.TestCase):
         self.assertFalse(any(' C ' in line for line in self.lines if line.startswith('ESP001 ')))
         sock.sendall(frame(DATA, 1, struct.pack('!hH', 232, 510)))
         self.expect('DATA ESP001 23.2 C 51.0 %')
+
+    def test_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'test.db'
+            self.start(database=path)
+            sock = self.connect()
+            sock.sendall(frame(REG, 1) + frame(DATA, 1, struct.pack('!hH', -14, 502)))
+            self.expect('DATA ESP001 -1.4 C 50.2 %')
+            db = sqlite3.connect(path)
+            now = int(time.time())
+            view = snapshot(db, now, 600)['devices']
+            self.assertEqual(view[0]['latest'][1:], (-1.4, 50.2))
+            self.assertEqual(view[1]['status'], 'offline')
+            self.assertIn(b'ESP001,-1.4,50.2', export(db, now, 600))
+            sock.sendall(frame(6, 1))
+            self.expect('SENSOR_ERROR ESP001 check D2, VCC, GND')
+            self.assertEqual(snapshot(db, now, 600)['devices'][0]['status'], 'error')
+            self.command('quit')
+            self.server.wait(timeout=3)
+            self.start(database=path)
+            view = snapshot(db, int(time.time()), 600)['devices'][0]
+            self.assertEqual(view['status'], 'offline')
+            self.assertEqual(view['summary'][0], 1)
+            self.assertEqual(snapshot(db, now+601, 600)['devices'][0]['summary'][0], 0)
+            db.close()
 
     def test_idle_heartbeat(self):
         self.start()

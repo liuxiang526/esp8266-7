@@ -1,0 +1,42 @@
+#pragma once
+#include <sqlite3.h>
+
+static sqlite3 *db;
+
+static void storage_open(const char *path) {
+    const char *schema =
+        "PRAGMA journal_mode=WAL;"
+        "CREATE TABLE IF NOT EXISTS readings("
+        " node INTEGER, ts INTEGER, temp INTEGER, rh INTEGER);"
+        "CREATE INDEX IF NOT EXISTS samples ON readings(node,ts);"
+        "CREATE TABLE IF NOT EXISTS devices("
+        " node INTEGER PRIMARY KEY, seen INTEGER, state TEXT);"
+        "UPDATE devices SET state='offline';";
+    if (sqlite3_open(path,&db)!=SQLITE_OK ||
+        sqlite3_exec(db,schema,NULL,NULL,NULL)!=SQLITE_OK) {
+        fprintf(stderr,"Storage: %s\n",sqlite3_errmsg(db));
+        exit(1);
+    }
+    sqlite3_busy_timeout(db,250);
+}
+
+// Only live sessions opt in. Units are tenths, timestamps are UTC Unix seconds.
+static void record(int node, const char *state, int temp, int rh) {
+    if (!db || (node!=1 && node!=2)) return;
+    char sql[512];
+    sqlite3_snprintf(sizeof(sql),sql,
+        "INSERT INTO devices VALUES(%d,unixepoch(),%Q) "
+        "ON CONFLICT(node) DO UPDATE SET seen=excluded.seen,state=excluded.state;",
+        node,state);
+    if (!strcmp(state,"ok")) {
+        char transaction[768];
+        sqlite3_snprintf(sizeof(transaction),transaction,
+            "BEGIN;%s INSERT INTO readings VALUES(%d,unixepoch(),%d,%d);COMMIT;",
+            sql,node,temp,rh);
+        if (sqlite3_exec(db,transaction,NULL,NULL,NULL)==SQLITE_OK) return;
+        fprintf(stderr,"Sample write: %s\n",sqlite3_errmsg(db));
+        sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL);
+    } else if (sqlite3_exec(db,sql,NULL,NULL,NULL)!=SQLITE_OK) {
+        fprintf(stderr,"Device state: %s\n",sqlite3_errmsg(db));
+    }
+}

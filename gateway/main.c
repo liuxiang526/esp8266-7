@@ -10,6 +10,7 @@
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
+#include "storage.h"
 
 enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
@@ -48,6 +49,7 @@ static Client *lookup(int id) {
 }
 static void drop(Client *c, const char *why) {
     printf("OFFLINE ESP%03d %s\n",c->id,why);
+    if (c->id) record(c->id,"offline",0,0);
     close(c->fd);
     c->fd=-1;
 }
@@ -56,6 +58,7 @@ static bool handle(Client *c, const uint8_t *p, int n) {
     if (!c->id) {
         if (type!=REG || !id || n || lookup(id)) return false;
         c->id=id;
+        record(id,"waiting",0,0);
         printf("ONLINE ESP%03d\n",id);
         return true;
     }
@@ -70,11 +73,13 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         c->temp=(int16_t)u16(p+8);
         c->rh=u16(p+10);
         c->sample=true;
+        record(id,"ok",c->temp,c->rh);
         printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
         break;
     case SENSOR_ERROR:
         if (id==3 || n) return false;
         c->sample=false;
+        record(id,"error",0,0);
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
     case ACK:
@@ -155,8 +160,8 @@ int main(int argc, char **argv) {
     char *end;
     long port=strtol(argc>2?argv[2]:"8000",&end,10);
     struct sockaddr_in a={.sin_family=AF_INET};
-    if (argc>3 || *end || port<0 || port>65535 || inet_pton(AF_INET,addr,&a.sin_addr)!=1)
-        return fprintf(stderr,"usage: gateway [IPv4 [port]]\n"),2;
+    if (argc>4 || *end || port<0 || port>65535 || inet_pton(AF_INET,addr,&a.sin_addr)!=1)
+        return fprintf(stderr,"usage: gateway [IPv4 [port [database]]]\n"),2;
     a.sin_port=htons(port);
     int sock=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
     int one=1;
@@ -164,6 +169,7 @@ int main(int argc, char **argv) {
         bind(sock,(struct sockaddr *)&a,sizeof(a)) || listen(sock,LIMIT)) fail("listen");
     socklen_t size=sizeof(a);
     if (getsockname(sock,(struct sockaddr *)&a,&size)) fail("getsockname");
+    if (argc==4) storage_open(argv[3]);
     ep=epoll_create1(0);
     int timer=timerfd_create(CLOCK_MONOTONIC,TFD_NONBLOCK);
     struct itimerspec tick={.it_interval={1,0},.it_value={1,0}};
@@ -204,6 +210,7 @@ int main(int argc, char **argv) {
         }
     }
     for (int i=0;i<LIMIT;i++) if (clients[i].fd>=0) close(clients[i].fd);
+    if (db) sqlite3_close(db);
     close(timer); close(sock); close(ep);
     return 0;
 }

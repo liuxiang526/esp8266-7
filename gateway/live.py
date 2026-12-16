@@ -64,7 +64,7 @@ def main():
         # Bind to the WSL NAT interface only, never the campus WLAN.
         raw = subprocess.check_output(WSL + ['ip', '-4', '-o', 'addr', 'show', 'eth0'])
         host = str(ipaddress.ip_interface(raw.decode().split('inet ')[1].split()[0]).ip)
-        with subprocess.Popen(WSL + ['./gateway', host, '18081']) as proc:
+        with subprocess.Popen(WSL + ['python3', 'server.py', host, '18081']) as proc:
             try:
                 listener.listen(8)
                 print(f"REAL ONLY {HOTSPOT}:18080 -> {host}:18081", flush=True)

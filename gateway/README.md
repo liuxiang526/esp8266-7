@@ -9,7 +9,7 @@
 ```sh
 # 新环境只需安装一次
 sudo apt update
-sudo apt install gcc make libc6-dev python3
+sudo apt install gcc make libc6-dev libsqlite3-dev python3
 make demo
 ```
 
@@ -22,7 +22,7 @@ make demo
 | off | 节点回复 ACK ESP003 LED OFF |
 | quit | 退出演示，释放端口 |
 
-ESP001 模拟寝室，ESP002 模拟阳台，每 5 秒各发一条温湿度数据。ESP003 模拟板载 LED，每次重新注册时报告初始关闭状态。所有读数和灯光状态均为模拟值。网关只在内存保留在线节点的最新状态，退出后不保留历史。
+ESP001 模拟寝室，ESP002 模拟阳台，每 5 秒各发一条温湿度数据。ESP003 模拟板载 LED，每次重新注册时报告初始关闭状态。所有读数和灯光状态均为模拟值。模拟模式只在内存保留在线节点的最新状态，退出后不保留历史。
 
 ## 独立运行与测试
 

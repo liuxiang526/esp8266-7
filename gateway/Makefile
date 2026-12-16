@@ -1,8 +1,8 @@
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 .PHONY: test demo clean
-gateway: main.c
-	$(CC) $(CFLAGS) $< -o $@
+gateway: main.c storage.h
+	$(CC) $(CFLAGS) $< -o $@ -lsqlite3
 test: gateway
 	python3 test.py
 demo: gateway

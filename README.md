@@ -1,6 +1,15 @@
 # esp8266-7
 智慧寝室温湿度监测系统
 
+## 双节点历史监测
+
+运行下方实物网关后，在这台电脑打开 [监测面板](http://127.0.0.1:8080/)。网页只监听本机，每 5 秒刷新一次。ESP001 和 ESP002 默认分别标为寝室和阳台。设备断线、超过 15 秒没有新数据或传感器故障时，页面不再把旧读数显示为当前值。
+
+- 选择最近 10 分钟、1 小时、24 小时或 7 天查看趋势。记录不足时横轴按可用数据展开。长时段曲线按时间段取平均值，CSV 和最高、最低值使用原始记录。
+- 查询接口为 GET /api/devices?range=10m，下载接口为 GET /history.csv?range=10m。range 支持 10m、1h、24h 和 7d。
+- SQLite 文件保存在 Ubuntu 当前用户的 ~/.local/share/esp8266-7/live.sqlite3。仅实物网关启用记录，演示和测试不写入此文件。历史从首次运行新版服务开始累积，关闭服务期间不采集。数据不会自动清理。
+- 网关使用 C 和 SQLite，网页服务使用 Python 标准库。Ubuntu 下先安装依赖，执行 sudo apt install gcc make libsqlite3-dev python3。
+
 ## 实物联网（Windows 移动热点 + WSL2）
 
 1. 打开 Windows 2.4 GHz 移动热点。此版本使用热点地址 192.168.137.1/24 和 WSL2 NAT 模式。Windows 需要 Python 3，Ubuntu-24.04 需要 make 和 gcc。只在可信的热点子网使用，协议没有加密或设备身份验证。

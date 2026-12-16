@@ -1,3 +1,4 @@
 /gateway
 /__pycache__/
 *.pyc
+*.sqlite3*

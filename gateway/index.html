@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>寝室环境监测</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f6;color:#172f3c;font:15px "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1110px,93%);margin:36px auto}header,.line,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:30px;margin:6px 0}h2{font-size:19px;margin:0}p{margin:0}small,footer,#clock,.unit{color:#587080;font-size:13px}
+.tag{font:bold 12px system-ui;letter-spacing:2px;color:#127668}a,button{font:inherit;cursor:pointer;text-decoration:none;border:0;border-radius:8px;padding:9px 14px}
+a{background:#183947;color:white}a:hover{background:#205568}button{color:#4b6270;background:none;font-size:14px}
+button[aria-pressed=true]{background:white;color:#132f42;box-shadow:0 1px 4px #26364a22}
+nav{background:#e9eff1;border-radius:10px;padding:4px;gap:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:24px 0 18px}
+article,section{background:white;border:1px solid #dde6ea;border-radius:18px;padding:24px;box-shadow:0 3px 8px #19334304}
+.dot{display:inline-block;width:11px;height:11px;background:var(--c);border-radius:50%;margin-right:8px}
+.state{font-size:13px;padding:5px 11px;background:#fff0dd;color:#994a15;border-radius:25px}
+.ok{background:#dcf6ec;color:#076652}.metrics{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+.metrics>div+div{padding-left:18px;border-left:1px solid #e8edf1}
+strong{display:inline-block;font:600 clamp(32px,4vw,48px) system-ui;letter-spacing:-2px;margin-right:6px}
+.unit{font-size:18px}.legend{display:flex;gap:20px;font-size:13px}
+canvas{display:block;width:100%;height:200px;margin-top:8px}.plot{margin-top:20px}.plot+.plot{border-top:1px solid #e0e8ea;padding-top:18px}
+footer{margin:16px 0 26px}#alert{color:#a33}#rangeHint{font-size:13px;color:#587080}
+@media(max-width:740px){main{margin:18px auto}.grid{grid-template-columns:1fr;gap:12px;margin:14px 0}article,section{padding:16px}.metrics{margin:12px 0}button{padding:8px}h1{font-size:25px}canvas{height:165px}nav{width:100%}}
+</style></head><body>
+<main>
+<header><div><div class="tag">ESP8266 &nbsp; / &nbsp; LIVE</div><h1>寝室环境监测</h1><div id="clock">正在读取网关…</div></div>
+<a id="export" href="/history.csv?range=10m">↓ 导出 CSV</a></header>
+<div id="alert" role="alert"></div>
+<div class="grid" id="cards"></div>
+<section>
+<div class="line"><h2>历史趋势</h2><div class="legend" id="legend"></div>
+<nav aria-label="时间范围"><button data-r="10m" aria-pressed="true">10 分钟</button><button data-r="1h">1 小时</button><button data-r="24h">24 小时</button><button data-r="7d">7 天</button></nav></div>
+<div class="plot"><div class="line"><b>温度 · °C</b><small id="tempInfo"></small></div><canvas id="temp" aria-label="温度曲线"></canvas></div>
+<div class="plot"><div class="line"><b>相对湿度 · %</b><small id="rhInfo"></small></div><canvas id="rh" aria-label="相对湿度曲线"></canvas></div>
+<div id="rangeHint"></div>
+</section>
+<footer><span>ESP001 / ESP002 · DHT11 实测</span><span>北京时间 · 每 5 秒刷新 · CSV 含所选时段原始记录</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),colors=['#008574','#c36123'],labels=['寝室','阳台'];
+const dot=i=>'<i class="dot" style="--c:'+colors[i]+'"></i>'+labels[i];
+$('legend').innerHTML=labels.map((_,i)=>'<span>'+dot(i)+'</span>').join('');
+const fmt=(s,style=0)=>{const iso=new Date((s+28800)*1000).toISOString().replace('T',' ');return style===1?iso.slice(11,16):style===2?iso.slice(5,16):iso.slice(5,19)};
+let range='10m',data,request;
+function cards(){
+ $('cards').innerHTML=data.devices.map((d,i)=>{
+ const ok=d.status==='ok'&&d.latest, status={ok:'在线',waiting:'等待采样',offline:'离线',error:'传感器故障'}[d.status];
+ const metric=(k,title,unit)=>'<div><small>'+title+'</small><div><strong>'+(ok?d.latest[k].toFixed(1):'—')+'</strong><span class="unit">'+unit+'</span></div></div>';
+ return '<article><div class="line"><h2>'+dot(i)+' &nbsp;<small>'+d.id+'</small></h2><span class="state '+(ok?'ok':'')+'">'+status+'</span></div><div class="metrics">'+metric(1,'温度','°C')+metric(2,'相对湿度','%')+'</div><div class="line"><small>'+(d.latest?'最近采样 '+fmt(d.latest[0]):'暂无采样')+'</small><small>'+d.summary[0]+' 条记录</small></div></article>';
+ }).join('');
+}
+function plot(id,k){
+ const c=$(id),ctx=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
+ c.width=w*r;c.height=h*r;ctx.scale(r,r);ctx.font='12px system-ui';ctx.fillStyle='#607583';
+ const ds=data.devices.filter(d=>d.summary[0]);
+ if(!ds.length){ctx.fillText('所选时段暂无数据',40,h/2);$(id+'Info').textContent='';return}
+ const oldest=Math.min(...ds.map(d=>d.points[0][0]));
+ const span=Math.min(data.span,Math.max(60,data.now-oldest+3)),start=data.now-span;
+ const low=Math.min(...ds.map(d=>d.summary[2*k-1])),high=Math.max(...ds.map(d=>d.summary[2*k]));
+ $(id+'Info').textContent='最低 '+low.toFixed(1)+'   /   最高 '+high.toFixed(1);
+ const lo=Math.floor(low-1),step=Math.max(1,Math.ceil((high+1-lo)/4));
+ const x=t=>42+(t-start)/span*(w-58),y=v=>h-28-(v-lo)/(step*4)*(h-42);
+ ctx.textAlign='right';
+ for(let i=0;i<=4;i++){const v=lo+i*step;ctx.fillText(v,32,y(v)+4);ctx.fillStyle='#e4ebee';ctx.fillRect(42,y(v),w-58,1);ctx.fillStyle='#607583'}
+ const n=w<500?2:5;
+ for(let i=0;i<=n;i++){const t=start+span*i/n;ctx.textAlign=i===0?'left':i===n?'right':'center';ctx.fillText(span<360?fmt(t).slice(6):fmt(t,span>=86400?2:1),x(t),h-5)}
+ data.devices.forEach((d,i)=>{
+ ctx.strokeStyle=ctx.fillStyle=colors[i];ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.beginPath();
+ let last=0;
+ for(const p of d.points){if(p[0]-last>Math.max(17,2*data.span/480))ctx.moveTo(x(p[0]),y(p[k]));else ctx.lineTo(x(p[0]),y(p[k]));last=p[0]}
+ ctx.stroke();
+ const end=d.points.at(-1);
+ if(end){ctx.beginPath();ctx.arc(x(end[0]),y(end[k]),4,0,Math.PI*2);ctx.fill()}
+ });
+}
+function draw(){if(data){plot('temp',1);plot('rh',2)}}
+async function refresh(){
+ if(request)request.abort();
+ const req=request=new AbortController(),timer=setTimeout(()=>req.abort(),4500);
+ try{
+ const res=await fetch('/api/devices?range='+range,{signal:req.signal,cache:'no-store'});
+ if(!res.ok)throw Error();
+ const next=await res.json();if(request!==req)return;data=next;
+ $('clock').textContent='网关更新 '+fmt(data.now)+' · '+data.devices.filter(d=>d.status!=='offline').length+'/2 设备在线';
+ $('alert').textContent='';$('rangeHint').textContent='横轴按已有记录展开。'+(data.span===600?'每个点代表一次上报。':'曲线按时间段取平均值，极值按原始记录计算。');
+ cards();draw();
+ }catch(e){if(request===req){$('alert').textContent='无法读取网关，请检查服务。';$('clock').textContent='连接中断';$('cards').replaceChildren();data=null;document.querySelectorAll('canvas').forEach(c=>c.width=c.width);$('tempInfo').textContent=$('rhInfo').textContent=$('rangeHint').textContent=''}}
+ finally{clearTimeout(timer)}
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{range=b.dataset.r;document.querySelectorAll('button').forEach(v=>v.setAttribute('aria-pressed',v===b));$('export').href='/history.csv?range='+range;refresh()});
+window.onresize=draw;refresh();setInterval(refresh,5000);
+</script></body></html>
