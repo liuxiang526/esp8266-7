@@ -13,6 +13,35 @@ import unittest
 from nodes import DATA, HEART, REG, frame
 
 
+import monitor
+
+
+class AlarmTests(unittest.TestCase):
+    def test_alert_lifecycle(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        monitor.init(db)
+        db.executescript("""
+        CREATE TABLE devices(node, seen, state);
+        CREATE TABLE readings(node, ts, temp, rh);
+        INSERT INTO devices VALUES(1, 11, 'ok');
+        INSERT INTO readings VALUES(1, 11, 315, 480);
+        """)
+        monitor.evaluate(db,11)
+        monitor.evaluate(db,12)
+        monitor.evaluate(db,30)
+        self.assertEqual(db.execute('SELECT count(*) FROM alarms WHERE ended IS NULL').fetchone()[0],2)
+        db.execute('UPDATE devices SET seen=31')
+        db.execute('INSERT INTO readings VALUES(1,31,250,440)')
+        monitor.evaluate(db,31)
+        self.assertEqual(db.execute('SELECT count(*) FROM alarms WHERE ended=31').fetchone()[0],2)
+
+    def test_invalid_settings(self):
+        for bad in [dict(temp=[25,20]),dict(names=['A','A']),dict(rh=[0,101])]:
+            with self.assertRaises(ValueError):
+                monitor.validate({**monitor.DEFAULTS, **bad})
+
+
 class Gateway(unittest.TestCase):
     def start(self, port=0, database=None):
         self.server = subprocess.Popen(['./gateway', '127.0.0.1', str(port)] + ([str(database)] if database else []),

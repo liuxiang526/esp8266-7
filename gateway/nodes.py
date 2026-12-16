@@ -73,7 +73,7 @@ async def run(args):
             return await proc.wait()
         print(ready.decode().rstrip(), flush=True)
         args.port = int(ready.rsplit(b':', 1)[1])
-    tasks = [asyncio.create_task(simulate(args.host, args.port, n)) for n in range(1, 4)]
+    tasks = [asyncio.create_task(simulate(args.host, args.port, n)) for n in range(1, 3 if args.sensors_only else 4)]
     try:
         if proc:
             await relay(proc.stdout)
@@ -93,6 +93,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8000)
+    parser.add_argument('--sensors-only', action='store_true')
     parser.add_argument('--demo', action='store_true')
     try:
         raise SystemExit(asyncio.run(run(parser.parse_args())))

@@ -1,5 +1,8 @@
 """Run the live C gateway and its read-only dashboard inside WSL."""
 import csv
+import monitor
+import secrets
+from contextlib import ExitStack
 import io
 import json
 import sqlite3
@@ -48,17 +51,51 @@ def export(db, now, span):
     return buf.getvalue().encode('utf-8-sig')
 
 
+MODE = "live"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def role(self):
+        key = self.headers.get('Authorization', '')
+        if self.headers.get('Host') not in self.server.hosts:
+            return None
+        for role, token in self.server.keys.items():
+            if secrets.compare_digest(key.encode(), ('Bearer '+token).encode()):
+                return role
+        if not key and not self.server.mobile:
+            return 'guest'
+        return None
+
+    def do_POST(self):
+        if self.path != '/api/settings' or self.role() != 'admin':
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get('Content-Length','0'))
+            if not 0 < size <= 1024 or self.headers.get_content_type() != 'application/json':
+                return self.send_error(400)
+            settings = monitor.validate(json.loads(self.rfile.read(size)))
+            with closing(sqlite3.connect(DB)) as db, db:
+                db.execute('UPDATE settings SET body=? WHERE id=1', (json.dumps(settings),))
+                monitor.evaluate(db, int(time.time()))
+            self.reply(b'{}','application/json')
+        except (ValueError, OverflowError, RecursionError):
+            self.send_error(400)
+        except sqlite3.Error:
+            self.send_error(503)
+
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == '/':
+            return self.reply(PAGE.read_bytes().replace(b'__MODE__', MODE.encode()), 'text/html; charset=utf-8')
+        role = self.role()
+        if role is None:
+            return self.send_error(401)
         period = parse_qs(url.query).get('range', ['10m'])[0]
         if period not in WINDOWS:
             return self.send_error(400)
-        if url.path == '/':
-            return self.reply(PAGE.read_bytes(), 'text/html; charset=utf-8')
         if url.path not in ('/api/devices', '/history.csv'):
             return self.send_error(404)
         try:
@@ -66,8 +103,13 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute('BEGIN')
                 now = int(time.time())
                 if url.path == '/history.csv':
-                    return self.reply(export(db, now, WINDOWS[period]), 'text/csv', period)
+                    raw = export(db, now, WINDOWS[period])
+                    if MODE == 'demo':
+                        raw = raw.replace(b'ESP00',b'DEMO-ESP00')
+                    return self.reply(raw, 'text/csv', period)
                 data = snapshot(db, now, WINDOWS[period])
+                monitor.overview(db,data)
+                data.update(mode=MODE, role=role)
                 return self.reply(json.dumps(data).encode(), 'application/json')
         except sqlite3.Error:
             self.send_error(503, 'Storage unavailable')
@@ -77,24 +119,73 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', kind)
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Frame-Options', 'DENY')
         if period:
-            self.send_header('Content-Disposition', f'attachment; filename="esp-{period}.csv"')
+            self.send_header('Content-Disposition', f'attachment; filename="{MODE}-{period}.csv"')
         self.end_headers()
         self.wfile.write(data)
 
 
+def start_http(port, keys, mobile):
+    http = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    http.mobile = mobile
+    http.hosts = (['192.168.137.1:18083'] if mobile else
+                  [f'127.0.0.1:{port}', f'localhost:{port}'])
+    http.keys = keys
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    return http
+
+
 def main():
+    global MODE, DB
+    demo = sys.argv[1:] == ['--demo']
+    MODE = 'demo' if demo else 'live'
+    if demo:
+        DB = DB.with_name('demo.sqlite3')
+    elif len(sys.argv) != 3:
+        raise SystemExit('server.py --demo | IPv4 port')
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with ThreadingHTTPServer(('127.0.0.1', 8080), Handler) as http:
-        with subprocess.Popen(['./gateway', *sys.argv[1:], str(DB)]) as proc:
-            try:
-                threading.Thread(target=http.serve_forever, daemon=True).start()
-                print('Dashboard http://127.0.0.1:8080/  DB:', DB, flush=True)
-                return proc.wait()
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
+    port = 8081 if demo else 8080
+    keys = {role: secrets.token_hex(6) for role in ('viewer','admin')}
+    stop = threading.Event()
+    with ExitStack() as stack:
+        http = start_http(port,keys,False)
+        stack.callback(http.server_close)
+        stack.callback(http.shutdown)
+        mobile = start_http(port+10,keys,True)
+        stack.callback(mobile.server_close)
+        stack.callback(mobile.shutdown)
+        args = ['127.0.0.1','0'] if demo else sys.argv[1:]
+        proc = stack.enter_context(subprocess.Popen(['./gateway', *args, str(DB)],
+                                    stdout=subprocess.PIPE, text=True))
+        def terminate(p):
+            if p.poll() is None:
+                p.terminate()
+                p.wait()
+        stack.callback(terminate,proc)
+        ready = proc.stdout.readline()
+        if not ready.startswith('LISTEN'):
+            raise SystemExit('Gateway failed to start')
+        print(ready.strip(), flush=True)
+        with closing(sqlite3.connect(DB)) as db:
+            monitor.init(db)
+        codes = DB.with_name(MODE+'.keys')
+        codes.write_text(''.join(f'{k} {v}\n' for k,v in keys.items()))
+        codes.chmod(0o600)
+        print(f'{MODE} http://127.0.0.1:{port}/  Access codes: {codes}',flush=True)
+        threading.Thread(target=monitor.monitor, args=(DB,stop), daemon=True).start()
+        stack.callback(stop.set)
+        if demo:
+            sim = stack.enter_context(subprocess.Popen(
+                [sys.executable,'nodes.py','--sensors-only','--port',ready.strip().rsplit(':',1)[1]]))
+            stack.callback(terminate,sim)
+        for line in proc.stdout:
+            print(line.rstrip(), flush=True)
+        return proc.wait()
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        pass
