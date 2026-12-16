@@ -11,7 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { REG=1, DATA, HEART, CONTROL, ACK };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -71,6 +71,11 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         c->rh=u16(p+10);
         c->sample=true;
         printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
+        break;
+    case SENSOR_ERROR:
+        if (id==3 || n) return false;
+        c->sample=false;
+        printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
     case ACK:
         if (id!=3 || n!=1 || p[8]>1) return false;

@@ -92,6 +92,19 @@ class Gateway(unittest.TestCase):
         self.expect('OFFLINE ESP001 disconnected')
         self.assertEqual(self.lines.count('DATA ESP001 -1.2 C 45.1 %'), 3)
 
+    def test_sensor_failure(self):
+        self.start()
+        sock = self.connect()
+        sock.sendall(frame(REG, 1) + frame(DATA, 1, struct.pack('!hH', 231, 500)))
+        self.expect('DATA ESP001 23.1 C 50.0 %')
+        sock.sendall(frame(6, 1))
+        self.expect('SENSOR_ERROR ESP001 check D2, VCC, GND')
+        self.command('list')
+        self.expect('TOTAL 1')
+        self.assertFalse(any(' C ' in line for line in self.lines if line.startswith('ESP001 ')))
+        sock.sendall(frame(DATA, 1, struct.pack('!hH', 232, 510)))
+        self.expect('DATA ESP001 23.2 C 51.0 %')
+
     def test_idle_heartbeat(self):
         self.start()
         active = self.connect()

@@ -1,6 +1,28 @@
 # esp8266-7
 智慧寝室温湿度监测系统
 
+## 实物联网（Windows 移动热点 + WSL2）
+
+1. 打开 Windows 2.4 GHz 移动热点。此版本使用热点地址 192.168.137.1/24 和 WSL2 NAT 模式。Windows 需要 Python 3，Ubuntu-24.04 需要 make 和 gcc。只在可信的热点子网使用，协议没有加密或设备身份验证。
+2. 按下方说明配置 src/secrets.h，再复制 src/wifi_local.h.example 为 src/wifi_local.h，填写电脑热点的名称和密码。前者用于开发板自己的热点，后者用于连接电脑。不要提交这两个本地文件或包含密码的固件。没有 wifi_local.h 时，默认固件仍支持单板模式。
+3. 在工程根目录运行以下命令启动实物网关。保持窗口开启，只运行一份。不要用 make demo 查看实物数据。
+
+~~~cmd
+python gateway\live.py
+~~~
+
+4. 一次只接一块待烧录的板。通过 PlatformIO 选择对应环境上传。ESP001 和 ESP002 的 DHT11 数据线均接 D2，电源接 3V3，地线接 GND。
+
+| 环境 | 设备 | 用途 |
+| --- | --- | --- |
+| nodemcuv2（默认） | ESP001 | 寝室 DHT11、TFT、原有热点网页 |
+| esp002 | ESP002 | 第二个 DHT11 |
+| esp003 | ESP003 | 板载 LED，低电平点亮 |
+
+节点从 DHCP 获得电脑热点地址，每 5 秒发送心跳。采集节点约每 2 秒采样一次，正常时约每 6 秒上报一次。串口波特率为 115200。网关收到 ONLINE 后可用 list 查看状态，ESP003 在线后可用 on 和 off 控制，quit 退出。收到 SENSOR_ERROR 表示采集失败，先检查 D2 和供电。ESP001 自带网页可通过热点分配给它的 IP 访问，地址以串口 STA 输出为准。
+
+Windows 进程只监听热点地址的 TCP 18080，转发到 WSL eth0 的 TCP 18081。若串口反复显示 STA 且没有 ONLINE，检查热点入站权限。仅允许热点网卡、热点子网和运行 live.py 的 Python 程序访问 TCP 18080。模拟网关使用单独的本机端口 8000。
+
 ## V2.0 三节点网关演示
 
 在 Windows 的 CMD 或 PowerShell 中运行以下命令。请先将终端切换到本工程根目录，使用已安装 GCC、Make 和 Python 3.11 以上版本的 Ubuntu 24.04。

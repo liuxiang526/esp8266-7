@@ -3,6 +3,12 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include "dashboard.h"
+#if __has_include("wifi_local.h")
+#include "uplink.h"
+#define NETWORK_NODE
+#elif NODE_ID != 1
+#error "Create src/wifi_local.h before building a network node"
+#endif
 #include "panel.h"
 
 DHT dht(D2, DHT11);
@@ -14,9 +20,15 @@ char reading[96] = "{\"state\":\"starting\"}";
 
 void setup() {
     Serial.begin(115200);
-    dht.begin();
+    if (NODE_ID != 3) dht.begin();
     WiFi.persistent(false);
+#ifdef NETWORK_NODE
+    WiFi.mode(NODE_ID==1 ? WIFI_AP_STA : WIFI_STA);
+    uplink::begin();
+    if (NODE_ID!=1) return;
+#else
     WiFi.mode(WIFI_AP);
+#endif
     bool ap = WiFi.softAP(ssid, password);
     if (ap) {
         Serial.printf("\nWiFi: %s  http://%s/\n", ssid, WiFi.softAPIP().toString().c_str());
@@ -36,13 +48,20 @@ void setup() {
 }
 
 void loop() {
-    server.handleClient();
+#ifdef NETWORK_NODE
+    uplink::tick();
+    if (NODE_ID==3) return;
+#endif
+    if (NODE_ID==1) server.handleClient();
     uint32_t now = millis();
     if (now - lastRead < 2000) return;
     lastRead = now;
     float h = dht.readHumidity();
     float t = dht.readTemperature();
-    panel::update(t, h);
+#ifdef NETWORK_NODE
+    uplink::report(t,h);
+#endif
+    if (NODE_ID==1) panel::update(t, h);
     if (isnan(h) || isnan(t)) {
         strcpy(reading, "{\"state\":\"error\"}");
         Serial.println("Read failed. Check D2, VCC and GND.");

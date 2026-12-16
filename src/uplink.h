@@ -1,0 +1,113 @@
+#pragma once
+#include <ESP8266WiFi.h>
+#include "wifi_local.h"
+
+namespace uplink {
+constexpr uint8_t id = NODE_ID;
+static_assert(id >= 1 && id <= 3, "Unknown node");
+constexpr uint16_t port = 18080;
+WiFiClient client;
+uint32_t lastTry, lastBeat, lastData, lastWifi;
+bool linked=false, led=false;
+uint8_t command[10], used=0;
+
+void begin() {
+    if (id==3) {
+        digitalWrite(LED_BUILTIN,HIGH);
+        pinMode(LED_BUILTIN,OUTPUT);
+    }
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(reinterpret_cast<const char*>(stationName),
+               reinterpret_cast<const char*>(stationKey));
+    client.setTimeout(800);
+    lastTry=millis()-3000;
+    lastWifi=millis();
+    Serial.printf("\nESP%03u joining WiFi\n",unsigned(id));
+}
+
+bool sendFrame(uint8_t type, const uint8_t *payload=nullptr, uint8_t len=0) {
+    uint8_t buf[13]={0xaa,0x55,1,type,0,id,0,len};
+    if (len>4) return false;
+    if (len) memcpy(buf+8,payload,len);
+    for (int i=0;i<8+len;i++) buf[8+len]^=buf[i];
+    if (client.write(buf,9+len)==size_t(9+len)) return true;
+    client.abort();
+    linked=false;
+    return false;
+}
+
+void report(float t, float h) {
+    if (!linked || id==3) return;
+    if (isnan(t) || isnan(h)) {
+        sendFrame(6);
+        return;
+    }
+    if (millis()-lastData<5000) return;
+    uint16_t a=uint16_t(lroundf(t*10)), b=uint16_t(lroundf(h*10));
+    uint8_t payload[]={uint8_t(a>>8),uint8_t(a),uint8_t(b>>8),uint8_t(b)};
+    if (sendFrame(2,payload,4)) {
+        lastData=millis();
+        Serial.printf("TX ESP%03u %.1f C %.1f %%\n",unsigned(id),t,h);
+    }
+}
+
+void ack() {
+    uint8_t state=led;
+    sendFrame(5,&state,1);
+}
+
+void tick() {
+    uint32_t now=millis();
+    if (!WiFi.isConnected()) {
+        if (linked) client.abort();
+        linked=false;
+        if (now-lastWifi>=15000) {
+            Serial.printf("WiFi status=%d, retry\n",int(WiFi.status()));
+            WiFi.reconnect();
+            lastWifi=now;
+        }
+        return;
+    }
+    lastWifi=now;
+    if (!client.connected()) {
+        linked=false;
+        if (now-lastTry<3000) return;
+        lastTry=now;
+        IPAddress host=WiFi.gatewayIP();
+        Serial.printf("STA %s -> %s:%u\n",WiFi.localIP().toString().c_str(),
+                      host.toString().c_str(),unsigned(port));
+        if (!client.connect(host,port)) return;
+        client.setNoDelay(true);
+        used=0;
+        if (!sendFrame(1)) return;
+        linked=true;
+        lastBeat=now;
+        lastData=now-5000;
+        Serial.printf("TCP ESP%03u connected\n",unsigned(id));
+        if (id==3) ack();
+    }
+    if (now-lastBeat>=5000) {
+        lastBeat=now;
+        if (!sendFrame(3)) return;
+    }
+    for (int i=0;i<40 && client.available();++i) {
+        int v=client.read();
+        if (v<0) break;
+        command[used++]=uint8_t(v);
+        if (used!=10) continue;
+        used=0;
+        const uint8_t prefix[]={0xaa,0x55,1,4,0,3,0,1};
+        uint8_t sum=0;
+        for (auto b:command) sum^=b;
+        if (id!=3 || memcmp(command,prefix,8) || command[8]>1 || sum) {
+            client.abort();
+            linked=false;
+            return;
+        }
+        led=command[8];
+        digitalWrite(LED_BUILTIN,led?LOW:HIGH);
+        Serial.printf("LED %s\n",led?"ON":"OFF");
+        ack();
+    }
+}
+}

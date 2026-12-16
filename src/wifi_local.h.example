@@ -1,0 +1,3 @@
+#pragma once
+static const char stationName[] = "YOUR_2G_HOTSPOT";
+static const char stationKey[] = "YOUR_HOTSPOT_PASSWORD";

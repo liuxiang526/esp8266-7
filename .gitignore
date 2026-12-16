@@ -65,3 +65,4 @@ src/secrets.h
 .env.*
 *.bin
 AGENTS.md
+src/wifi_local.h
