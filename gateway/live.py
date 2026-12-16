@@ -1,5 +1,6 @@
 """Windows hotspot TCP bridge to the real WSL gateway. Never launches nodes.py."""
 import ipaddress
+from discovery import Discovery
 import os
 from pathlib import Path
 import socket
@@ -70,7 +71,12 @@ def main():
                 print(f"REAL ONLY {HOTSPOT}:18080 -> {host}:18081", flush=True)
                 threading.Thread(target=accept_clients, args=(listener, (host, 18081)),
                                  daemon=True).start()
-                return proc.wait()
+                scanner = Discovery(f'{HOTSPOT}/{NET.prefixlen}', 18080)
+                threading.Thread(target=scanner.run, kwargs={'spool': True}, daemon=True).start()
+                try:
+                    return proc.wait()
+                finally:
+                    scanner.stop.set()
             except KeyboardInterrupt:
                 proc.terminate()
                 return proc.wait()

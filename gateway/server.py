@@ -1,6 +1,8 @@
 """Run the live C gateway and its read-only dashboard inside WSL."""
 import csv
 import monitor
+import discovery
+from nodes import simulate
 import secrets
 from contextlib import ExitStack
 import io
@@ -54,6 +56,18 @@ def export(db, now, span):
 MODE = "live"
 
 
+scanner = simulation = None
+
+
+def add_discovery(data):
+    results = scanner.snapshot() if scanner else discovery.hotspot_results()
+    for n, device in enumerate(data['devices'], 1):
+        entry = results.get(str(n))
+        device['udp'] = entry
+        device['discovered'] = bool(entry and 0 <= data['now']-entry['seen'] < discovery.TTL)
+        device['paused'] = bool(simulation and simulation.sensors[n].paused)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -70,7 +84,22 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_POST(self):
-        if self.path != '/api/settings' or self.role() != 'admin':
+        if self.role() != 'admin':
+            return self.send_error(403)
+        if self.path == '/api/simulation' and MODE == 'demo' and simulation:
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 128 or self.headers.get_content_type() != 'application/json':
+                    return self.send_error(400)
+                msg = json.loads(self.rfile.read(size))
+                if (not isinstance(msg, dict) or type(msg.get('node')) is not int
+                        or msg['node'] not in (1, 2) or type(msg.get('paused')) is not bool):
+                    return self.send_error(400)
+                simulation.pause(msg['node'], msg['paused'])
+                return self.reply(b'{}', 'application/json')
+            except ValueError:
+                return self.send_error(400)
+        if self.path != '/api/settings':
             return self.send_error(403)
         try:
             size = int(self.headers.get('Content-Length','0'))
@@ -109,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(raw, 'text/csv', period)
                 data = snapshot(db, now, WINDOWS[period])
                 monitor.overview(db,data)
+                add_discovery(data)
                 data.update(mode=MODE, role=role)
                 return self.reply(json.dumps(data).encode(), 'application/json')
         except sqlite3.Error:
@@ -137,7 +167,7 @@ def start_http(port, keys, mobile):
 
 
 def main():
-    global MODE, DB
+    global MODE, DB, scanner, simulation
     demo = sys.argv[1:] == ['--demo']
     MODE = 'demo' if demo else 'live'
     if demo:
@@ -176,9 +206,12 @@ def main():
         threading.Thread(target=monitor.monitor, args=(DB,stop), daemon=True).start()
         stack.callback(stop.set)
         if demo:
-            sim = stack.enter_context(subprocess.Popen(
-                [sys.executable,'nodes.py','--sensors-only','--port',ready.strip().rsplit(':',1)[1]]))
-            stack.callback(terminate,sim)
+            simulation = discovery.Simulation(simulate)
+            simulation.start()
+            stack.callback(simulation.close)
+            scanner = discovery.Discovery('127.0.0.1/8', int(ready.strip().rsplit(':',1)[1]))
+            threading.Thread(target=scanner.run, daemon=True).start()
+            stack.callback(scanner.stop.set)
         for line in proc.stdout:
             print(line.rstrip(), flush=True)
         return proc.wait()

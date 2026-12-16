@@ -1,5 +1,6 @@
 #pragma once
 #include <ESP8266WiFi.h>
+#include <WiFiUdp.h>
 #include "wifi_local.h"
 
 namespace uplink {
@@ -56,9 +57,42 @@ void ack() {
     sendFrame(5,&state,1);
 }
 
+// Only accept a query from the DHCP hotspot on the station interface.
+WiFiUDP udp;
+bool listening=false;
+bool discovered=false;
+uint32_t joined=0;
+
+void discover(uint32_t now) {
+    if (id==3) return;
+    if (!listening) {
+        listening=udp.begin(18084);
+        if (!listening) return;
+        joined=now;
+    }
+    int size=udp.parsePacket();
+    if (size<=0) return;
+    char buf[32]={};
+    IPAddress peer=udp.remoteIP();
+    uint16_t source=udp.remotePort();
+    int n=udp.read(buf,sizeof(buf)-1);
+    if (peer!=WiFi.gatewayIP() || size!=28 || n!=28 ||
+        memcmp(buf,"ESP7? ",6) || memcmp(buf+22," 18080",6)) return;
+    for (int i=6;i<22;i++)
+        if (!((buf[i]>='0' && buf[i]<='9') || (buf[i]>='a' && buf[i]<='f'))) return;
+    buf[4]='!';
+    buf[23]=char('0'+id);
+    if (udp.beginPacket(peer,source)) {
+        udp.write(reinterpret_cast<const uint8_t*>(buf),24);
+        if (udp.endPacket()) discovered=true;
+    }
+}
+
 void tick() {
     uint32_t now=millis();
     if (!WiFi.isConnected()) {
+        if (listening) udp.stop();
+        listening=discovered=false;
         if (linked) client.abort();
         linked=false;
         if (now-lastWifi>=15000) {
@@ -69,6 +103,9 @@ void tick() {
         return;
     }
     lastWifi=now;
+    discover(now);
+    // Keep compatibility with gateways that only accept TCP.
+    if (!linked && id!=3 && listening && !discovered && now-joined<5500) return;
     if (!client.connected()) {
         linked=false;
         if (now-lastTry<3000) return;

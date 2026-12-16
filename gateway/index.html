@@ -22,6 +22,9 @@ section{margin-top:18px}.tabs{gap:2px;padding:4px;border-radius:11px;background:
 #events>div{padding:13px 0;border-top:1px solid var(--line)}#events{margin-top:14px}.scroll{max-height:275px;overflow:auto}footer{margin:16px 0 32px}
 dialog{width:min(420px,94%);padding:24px}dialog::backdrop{background:#0b1f2c88}form{display:grid;gap:16px}input{min-width:0;width:100%;margin-top:5px}form .grid{gap:12px}form .row{margin-top:8px}#error{color:var(--warm)}[hidden]{display:none!important}
 @media(max-width:820px){.grid:not(form .grid){grid-template-columns:1fr;gap:12px}.bar{gap:12px}article,section{padding:16px}.intro{margin:16px 0}.tabs{width:100%;justify-content:space-between}.tabs button{padding:6px 9px}.meta{gap:5px}h1{font-size:22px}canvas{height:175px}button{padding:7px 10px}.actions{gap:6px}.dial small{font-size:12px}.metrics{gap:4px}.dial div{bottom:0}.unit{font-size:13px}strong{font-size:clamp(24px,7.7vw,36px)}.brand{font-size:17px}}
+#peers>div{padding:15px;background:var(--bg);border-radius:12px;margin:15px 0}
+#peers p{margin-top:8px}#peers button{padding:5px 10px;font-size:13px}
+@media(max-width:820px){#peers{margin:12px 0}#peers>div{margin:0}}
 </style></head>
 <body><header><div class="bar"><div class="pair"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#1f716c"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="#91f5db" stroke-width="2.4" stroke-linejoin="round"/></svg>寝室环境监测</div><span id="mode"></span></div>
 <div class="actions"><button id="theme">深色模式</button><button id="settings" hidden>设备与阈值</button><button id="account">登录</button></div></div></header>
@@ -34,6 +37,10 @@ dialog{width:min(420px,94%);padding:24px}dialog::backdrop{background:#0b1f2c88}f
 <div class="grid"><div class="plot"><div class="row"><b>温度 · °C</b><small id="tempInfo"></small></div><canvas id="temp" aria-label="温度曲线"></canvas></div>
 <div class="plot"><div class="row"><b>相对湿度 · %</b><small id="rhInfo"></small></div><canvas id="rh" aria-label="湿度曲线"></canvas></div></div>
 <div id="diff" class="soft"></div></section>
+<section id="discovery">
+<div class="row"><h2>设备发现 <small>UDP</small></h2><span class="chip" id="found"></span></div>
+<div id="peers" class="grid"></div><small id="notice"></small>
+</section>
 <section id="log"><div class="row"><h2>报警记录</h2><small>显示最近 50 条 · 未恢复优先</small></div><div class="scroll" id="events"></div></section>
 <footer><span id="limits"></span><span>北京时间 · 5 秒刷新 · 导出所选时段原始数据</span></footer></div></main>
 <dialog id="modal"><form id="form"><div class="row"><h2 id="title"></h2><button type="button" id="close">关闭</button></div>
@@ -52,10 +59,33 @@ function dial(value,unit,title,max,color){
  '</g></svg><div><small>'+title+'</small><br><strong>'+(value==null?'—':value.toFixed(1))+'</strong><span class="unit">'+unit+'</span></div></div>';
 }
 const kinds={temp_low:'温度偏低',temp_high:'温度偏高',rh_low:'湿度偏低',rh_high:'湿度偏高',offline:'设备离线',error:'传感器故障'};
+function discoveryPanel(devices){
+ const count=devices.filter(d=>d.discovered).length;
+ $('found').textContent=count+'/2 已发现';
+ $('found').classList.toggle('warn',count<2);
+ $('peers').innerHTML=devices.map((d,i)=>{
+  const u=d.udp, reply=u?esc(u.ip)+' · '+fmt(u.seen)+' · '+u.ms+' ms':'尚未收到回应';
+  const control=demo&&data.role==='admin'?'<button data-sensor="'+(i+1)+'">'+(d.paused?'恢复模拟':'暂停模拟')+'</button>':'';
+  return '<div><div class="row"><b>'+dot(i)+'　'+d.id+'</b>'+control+'</div>'+
+  '<p>'+(d.paused?'已暂停 · ':'')+(d.discovered?'UDP 已发现':'UDP 未发现')+'　'+(d.status==='offline'?'TCP 离线':'TCP 在线')+'</p><small>'+reply+'</small></div>';
+ }).join('');
+ $('notice').textContent=(demo?'模拟地址仅用于本机演示。':'旧固件可通过 TCP 上报，但不会响应 UDP。')+'每 5 秒广播一次，15 秒无回应标记为未发现。';
+}
+$('peers').onclick=async e=>{
+ const node=Number(e.target.dataset.sensor);
+ if(!node||!data)return;
+ e.target.disabled=true;
+ try{
+  const res=await fetch('/api/simulation',{method:'POST',headers:{...auth(),'Content-Type':'application/json'},body:JSON.stringify({node,paused:!data.devices[node-1].paused})});
+  if(!res.ok)throw Error();
+  setTimeout(refresh,350);
+ }catch(err){$('notice').textContent='操作失败，请检查登录状态。';e.target.disabled=false}
+};
 function render(){
  if(!data)return;
  const css=getComputedStyle(document.documentElement);colors=['--a','--b'].map(v=>css.getPropertyValue(v).trim());
  const {devices,settings:s,alarms}=data;labels=s.names;
+ discoveryPanel(devices);
  $('content').hidden=false;$('settings').hidden=data.role!=='admin';
  $('account').textContent=({admin:'管理员 · 退出',viewer:'访客 · 退出',guest:'登录'})[data.role];
  $('clock').textContent=fmt(data.now)+' 更新 · '+devices.filter(d=>d.status!=='offline').length+'/2 节点在线';

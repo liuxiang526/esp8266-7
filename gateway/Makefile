@@ -4,7 +4,7 @@ CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror
 gateway: main.c storage.h
 	$(CC) $(CFLAGS) $< -o $@ -lsqlite3
 test: gateway
-	python3 test.py
+	python3 -m unittest -v test test_discovery
 demo: gateway
 	python3 nodes.py --demo
 dashboard: gateway
