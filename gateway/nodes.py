@@ -46,13 +46,18 @@ async def simulate(host, port, node):
                 writer.write(frame(REG, node))
                 if node == 3:
                     writer.write(frame(ACK, 3, b'\0'))
-                async with asyncio.TaskGroup() as tasks:
-                    tasks.create_task(report(writer, node))
-                    tasks.create_task(receive(reader, writer, node))
+                tasks = [asyncio.create_task(report(writer, node)),
+                         asyncio.create_task(receive(reader, writer, node))]
+                try:
+                    await asyncio.gather(*tasks)
+                finally:
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
             finally:
                 writer.close()
                 await writer.wait_closed()
-        except* (OSError, EOFError, ValueError):
+        except (OSError, EOFError, ValueError, asyncio.TimeoutError):
             await asyncio.sleep(2)
         print(f'ESP{node:03} reconnecting', flush=True)
 

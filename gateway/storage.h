@@ -25,13 +25,13 @@ static void record(int node, const char *state, int temp, int rh) {
     if (!db || (node!=1 && node!=2)) return;
     char sql[512];
     sqlite3_snprintf(sizeof(sql),sql,
-        "INSERT INTO devices VALUES(%d,unixepoch(),%Q) "
+        "INSERT INTO devices VALUES(%d,CAST(strftime('%%s','now') AS INTEGER),%Q) "
         "ON CONFLICT(node) DO UPDATE SET seen=excluded.seen,state=excluded.state;",
         node,state);
     if (!strcmp(state,"ok")) {
         char transaction[768];
         sqlite3_snprintf(sizeof(transaction),transaction,
-            "BEGIN;%s INSERT INTO readings VALUES(%d,unixepoch(),%d,%d);COMMIT;",
+            "BEGIN;%s INSERT INTO readings VALUES(%d,CAST(strftime('%%s','now') AS INTEGER),%d,%d);COMMIT;",
             sql,node,temp,rh);
         if (sqlite3_exec(db,transaction,NULL,NULL,NULL)==SQLITE_OK) return;
         fprintf(stderr,"Sample write: %s\n",sqlite3_errmsg(db));

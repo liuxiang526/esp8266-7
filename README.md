@@ -1,6 +1,15 @@
 # esp8266-7
 智慧寝室温湿度监测系统
 
+## V3.0 云端双节点模拟
+
+仅用于新的 Ubuntu 22.04 或 24.04 ECS。检查 cloud/install.sh 后在仓库根目录以 root 运行 bash cloud/install.sh。脚本安装依赖和 Mosquitto，创建非登录用户 dorm-esp，将应用安装到 /opt/dorm-esp.*，启用 dorm-web 和 dorm-mqtt 两个 systemd 服务。再次部署会产生新的版本目录，保留数据目录。不会自动更改云安全组或配置公网入口。
+
+- 云端演示独立运行两台模拟传感器，不依赖本地电脑。数据目录是 /var/lib/dorm-esp/.local/share/esp8266-7/。demo.keys 包含管理员与访客访问码，勿截图或上传。重启服务时保留访问码。
+- 网页仅监听 127.0.0.1:18091，数据接口强制登录。后续部署 HTTPS 反向代理时，将上游 Host 设置为 127.0.0.1:18091。不要在公网直接开放此端口或 MQTT 端口。
+- 本机 Mosquitto 通过 dorm/demo/ESP001/data 和 dorm/demo/ESP002/data 发布最新模拟读数，QoS 1。通过 mosquitto_sub -h 127.0.0.1 -t 'dorm/demo/+/data' -v -C 2 验证。此版本不上传真实寝室数据。
+- 启动检查用 systemctl status dorm-web dorm-mqtt mosquitto。停止演示可运行 systemctl disable --now dorm-web dorm-mqtt。释放云服务器之前，先下载所需的 CSV 或备份 SQLite 数据库。
+
 ## V2.4 设备自动发现
 
 沿用下方的双节点模拟启动命令。刷新 8081 面板后，在“设备发现”中查看 UDP 响应和 TCP 在线状态。管理员可分别暂停、恢复两个模拟节点。暂停后 TCP 连接断开，距离最后一次 UDP 响应满 15 秒后设备变为未发现。恢复后等待下一次广播和页面刷新。访客仅可查看。

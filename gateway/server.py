@@ -1,4 +1,5 @@
 """Run the live C gateway and its read-only dashboard inside WSL."""
+import os
 import csv
 import monitor
 import discovery
@@ -53,6 +54,7 @@ def export(db, now, span):
     return buf.getvalue().encode('utf-8-sig')
 
 
+CLOUD = os.environ.get("DORM_CLOUD") == "1"
 MODE = "live"
 
 
@@ -79,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
         for role, token in self.server.keys.items():
             if secrets.compare_digest(key.encode(), ('Bearer '+token).encode()):
                 return role
-        if not key and not self.server.mobile:
+        if not key and not self.server.mobile and not CLOUD:
             return 'guest'
         return None
 
@@ -175,16 +177,17 @@ def main():
     elif len(sys.argv) != 3:
         raise SystemExit('server.py --demo | IPv4 port')
     DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    port = 8081 if demo else 8080
-    keys = {role: secrets.token_hex(6) for role in ('viewer','admin')}
+    port = 18091 if CLOUD else (8081 if demo else 8080)
+    keys = {role: secrets.token_hex(16 if CLOUD else 6) for role in ('viewer','admin')}
     stop = threading.Event()
     with ExitStack() as stack:
         http = start_http(port,keys,False)
         stack.callback(http.server_close)
         stack.callback(http.shutdown)
-        mobile = start_http(port+10,keys,True)
-        stack.callback(mobile.server_close)
-        stack.callback(mobile.shutdown)
+        if not CLOUD:
+            mobile = start_http(port+10,keys,True)
+            stack.callback(mobile.server_close)
+            stack.callback(mobile.shutdown)
         args = ['127.0.0.1','0'] if demo else sys.argv[1:]
         proc = stack.enter_context(subprocess.Popen(['./gateway', *args, str(DB)],
                                     stdout=subprocess.PIPE, text=True))
@@ -200,16 +203,23 @@ def main():
         with closing(sqlite3.connect(DB)) as db:
             monitor.init(db)
         codes = DB.with_name(MODE+'.keys')
-        codes.write_text(''.join(f'{k} {v}\n' for k,v in keys.items()))
+        if CLOUD and codes.is_file():
+            saved = dict(line.split() for line in codes.read_text().splitlines())
+            if set(saved) != set(keys) or any(len(v) != 32 for v in saved.values()):
+                raise ValueError("Invalid access code file")
+            keys.update(saved)
+        else:
+            codes.write_text(''.join(f'{k} {v}\n' for k,v in keys.items()))
         codes.chmod(0o600)
         print(f'{MODE} http://127.0.0.1:{port}/  Access codes: {codes}',flush=True)
         threading.Thread(target=monitor.monitor, args=(DB,stop), daemon=True).start()
         stack.callback(stop.set)
         if demo:
-            simulation = discovery.Simulation(simulate)
+            udp_port = 18085 if CLOUD else discovery.PORT
+            simulation = discovery.Simulation(simulate, udp_port)
             simulation.start()
             stack.callback(simulation.close)
-            scanner = discovery.Discovery('127.0.0.1/8', int(ready.strip().rsplit(':',1)[1]))
+            scanner = discovery.Discovery('127.0.0.1/8', int(ready.strip().rsplit(':',1)[1]), udp_port)
             threading.Thread(target=scanner.run, daemon=True).start()
             stack.callback(scanner.stop.set)
         for line in proc.stdout:
