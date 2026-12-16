@@ -1,0 +1,112 @@
+"""End-to-end tests against real TCP sockets, using an ephemeral loopback port."""
+import socket
+import struct
+import subprocess
+import threading
+import time
+import unittest
+
+from nodes import DATA, HEART, REG, frame
+
+
+class Gateway(unittest.TestCase):
+    def start(self, port=0):
+        self.server = subprocess.Popen(['./gateway', '127.0.0.1', str(port)],
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop, self.server)
+        first = self.server.stdout.readline()
+        self.assertTrue(first.startswith('LISTEN '), first)
+        self.port = int(first.strip().split(':')[-1])
+        self.lines = []
+        threading.Thread(target=self.collect, args=(self.server, self.lines), daemon=True).start()
+
+    @staticmethod
+    def collect(proc, lines):
+        for line in proc.stdout:
+            lines.append(line.strip())
+
+    @staticmethod
+    def stop(proc):
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=4)
+        if proc.stdin:
+            proc.stdin.close()
+        if proc.stdout:
+            proc.stdout.close()
+
+    def expect(self, message, timeout=6):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if message in self.lines:
+                return
+            time.sleep(.03)
+        self.fail((message, self.lines))
+
+    def command(self, msg):
+        print(msg, file=self.server.stdin, flush=True)
+
+    def connect(self):
+        sock = socket.create_connection(('127.0.0.1', self.port), timeout=3)
+        self.addCleanup(sock.close)
+        return sock
+
+    def test_three_nodes_led_and_restart(self):
+        self.start()
+        sim = subprocess.Popen(['python3', 'nodes.py', '--port', str(self.port)])
+        self.addCleanup(self.stop, sim)
+        for iteration in range(2):
+            self.expect('DATA ESP001 23.0 C 50.0 %')
+            self.expect('DATA ESP002 18.0 C 67.0 %')
+            self.expect('ACK ESP003 LED OFF')
+            self.command('list')
+            self.expect('TOTAL 3')
+            self.command('on')
+            self.expect('ACK ESP003 LED ON')
+            self.lines.clear()
+            self.command('off')
+            self.expect('ACK ESP003 LED OFF')
+            self.command('quit')
+            self.assertEqual(self.server.wait(timeout=3), 0)
+            if not iteration:
+                self.start(self.port)
+
+    def test_stream(self):
+        self.start()
+        sock = self.connect()
+        for b in frame(REG, 1):
+            sock.sendall(bytes([b]))
+            time.sleep(.01)
+        self.expect('ONLINE ESP001')
+        data = frame(DATA, 1, struct.pack('!hH', -12, 451))
+        bad = data[:-1] + bytes([data[-1] ^ 1])
+        sock.sendall(b'noise\xaa\x55\x01\x02\x00\x01\xff\xff' + bad + data*2 + data[:6])
+        self.expect('DATA ESP001 -1.2 C 45.1 %')
+        sock.sendall(data[6:])
+        self.command('list')
+        self.expect('TOTAL 1')
+        dup = self.connect()
+        dup.sendall(frame(REG, 1))
+        self.assertEqual(dup.recv(1), b'')
+        sock.shutdown(socket.SHUT_WR)
+        self.expect('OFFLINE ESP001 disconnected')
+        self.assertEqual(self.lines.count('DATA ESP001 -1.2 C 45.1 %'), 3)
+
+    def test_idle_heartbeat(self):
+        self.start()
+        active = self.connect()
+        active.sendall(frame(REG, 1))
+        sock = self.connect()
+        sock.sendall(frame(REG, 2))
+        self.expect('ONLINE ESP002')
+        for _ in range(3):
+            time.sleep(4)
+            active.sendall(frame(HEART, 1))
+        self.expect('OFFLINE ESP002 heartbeat timeout', 6)
+        self.assertEqual(sock.recv(1), b'')
+        self.command('list')
+        self.expect('TOTAL 1')
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

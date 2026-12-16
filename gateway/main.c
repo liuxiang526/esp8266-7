@@ -1,0 +1,204 @@
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/timerfd.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { REG=1, DATA, HEART, CONTROL, ACK };
+enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
+typedef struct {
+    int fd, id;
+    time_t seen;
+    size_t used;
+    uint8_t buf[1024];
+    bool sample;
+    int temp, rh, led;
+} Client;
+static Client clients[LIMIT];
+static int ep;
+static bool running=true;
+
+static void fail(const char *msg) { perror(msg); exit(1); }
+static time_t now(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts)) fail("clock");
+    return ts.tv_sec;
+}
+static void watch(int fd, int key) {
+    struct epoll_event ev={.events=EPOLLIN, .data.u32=(uint32_t)key};
+    if (epoll_ctl(ep,EPOLL_CTL_ADD,fd,&ev)) fail("epoll_ctl");
+}
+static int u16(const uint8_t *p) { return p[0]*256+p[1]; }
+static uint8_t check(const uint8_t *p, size_t n) {
+    uint8_t sum=0;
+    while (n--) sum ^= *p++;
+    return sum;
+}
+static Client *lookup(int id) {
+    for (int i=0;i<LIMIT;i++)
+        if (clients[i].fd>=0 && clients[i].id==id) return &clients[i];
+    return NULL;
+}
+static void drop(Client *c, const char *why) {
+    printf("OFFLINE ESP%03d %s\n",c->id,why);
+    close(c->fd);
+    c->fd=-1;
+}
+static bool handle(Client *c, const uint8_t *p, int n) {
+    int type=p[3], id=u16(p+4);
+    if (!c->id) {
+        if (type!=REG || !id || n || lookup(id)) return false;
+        c->id=id;
+        printf("ONLINE ESP%03d\n",id);
+        return true;
+    }
+    if (id!=c->id) return false;
+    switch (type) {
+    case HEART:
+        if (n) return false;
+        c->seen=now();
+        break;
+    case DATA:
+        if (id==3 || n!=4 || u16(p+10)>1000) return false;
+        c->temp=(int16_t)u16(p+8);
+        c->rh=u16(p+10);
+        c->sample=true;
+        printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
+        break;
+    case ACK:
+        if (id!=3 || n!=1 || p[8]>1) return false;
+        c->led=p[8];
+        printf("ACK ESP003 LED %s\n",c->led?"ON":"OFF");
+        break;
+    default: return false;
+    }
+    return true;
+}
+// LT mode: one bounded read per event, keeping incomplete bytes for next time.
+static void receive(Client *c) {
+    if (c->fd<0) return;
+    ssize_t n=recv(c->fd,c->buf+c->used,sizeof(c->buf)-c->used,0);
+    if (n<0 && (errno==EAGAIN || errno==EINTR)) return;
+    if (n<=0) { drop(c,"disconnected"); return; }
+    c->used+=(size_t)n;
+    size_t pos=0;
+    while (c->used-pos>=HEADER) {
+        uint8_t *p=c->buf+pos;
+        int len=u16(p+6);
+        if (u16(p)!=0xaa55 || p[2]!=1 || len>PAYLOAD) { pos++; continue; }
+        size_t total=HEADER+len+1;
+        if (c->used-pos<total) break;
+        if (check(p,total)) { pos++; continue; }
+        if (!handle(c,p,len)) { drop(c,"invalid frame or duplicate ID"); return; }
+        pos+=total;
+    }
+    c->used-=pos;
+    memmove(c->buf,c->buf+pos,c->used);
+}
+static void command(const char *s) {
+    if (!strcmp(s,"quit")) { running=false; return; }
+    if (!strcmp(s,"list")) {
+        int count=0;
+        for (int i=0;i<LIMIT;i++) {
+            Client *c=&clients[i];
+            if (c->fd<0 || !c->id) continue;
+            count++;
+            printf("ESP%03d heartbeat=%lds",c->id,(long)(now()-c->seen));
+            if (c->sample) printf(" %.1f C %.1f %%",c->temp/10.,c->rh/10.);
+            if (c->id==3) printf(" LED=%s",c->led<0?"?":c->led?"ON":"OFF");
+            puts("");
+        }
+        printf("TOTAL %d\n",count);
+        return;
+    }
+    if (strcmp(s,"on") && strcmp(s,"off")) {
+        puts("Commands: list | on | off | quit");
+        return;
+    }
+    Client *c=lookup(3);
+    if (!c) { puts("ESP003 unavailable"); return; }
+    uint8_t frame[]={0xaa,0x55,1,CONTROL,0,3,0,1,!strcmp(s,"on"),0};
+    frame[9]=check(frame,9);
+    // Never leave a partial control frame on a live stream.
+    if (send(c->fd,frame,sizeof(frame),MSG_NOSIGNAL)!=sizeof(frame))
+        drop(c,"control write failed");
+    else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
+}
+static void console(void) {
+    static char line[64];
+    static size_t used;
+    char buf[256];
+    ssize_t n=read(0,buf,sizeof(buf));
+    if (n<=0) { epoll_ctl(ep,EPOLL_CTL_DEL,0,NULL); return; }
+    for (ssize_t i=0;i<n;i++) {
+        if (buf[i]=='\n') {
+            if (used<sizeof(line)) { line[used]=0; command(line); }
+            used=0;
+        } else if (buf[i]!='\r' && used<sizeof(line)) line[used++]=buf[i];
+    }
+}
+int main(int argc, char **argv) {
+    setbuf(stdout,NULL);
+    const char *addr=argc>1?argv[1]:"127.0.0.1";
+    char *end;
+    long port=strtol(argc>2?argv[2]:"8000",&end,10);
+    struct sockaddr_in a={.sin_family=AF_INET};
+    if (argc>3 || *end || port<0 || port>65535 || inet_pton(AF_INET,addr,&a.sin_addr)!=1)
+        return fprintf(stderr,"usage: gateway [IPv4 [port]]\n"),2;
+    a.sin_port=htons(port);
+    int sock=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
+    int one=1;
+    if (sock<0 || setsockopt(sock,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one)) ||
+        bind(sock,(struct sockaddr *)&a,sizeof(a)) || listen(sock,LIMIT)) fail("listen");
+    socklen_t size=sizeof(a);
+    if (getsockname(sock,(struct sockaddr *)&a,&size)) fail("getsockname");
+    ep=epoll_create1(0);
+    int timer=timerfd_create(CLOCK_MONOTONIC,TFD_NONBLOCK);
+    struct itimerspec tick={.it_interval={1,0},.it_value={1,0}};
+    if (ep<0 || timer<0 || timerfd_settime(timer,0,&tick,NULL)) fail("init");
+    for (int i=0;i<LIMIT;i++) clients[i].fd=-1;
+    watch(sock,LIMIT);
+    watch(timer,LIMIT+1);
+    struct epoll_event input={.events=EPOLLIN,.data.u32=LIMIT+2};
+    if (epoll_ctl(ep,EPOLL_CTL_ADD,0,&input) && errno!=EPERM) fail("stdin");
+    printf("LISTEN %s:%d\nCommands: list | on | off | quit\n",addr,ntohs(a.sin_port));
+    while (running) {
+        struct epoll_event events[LIMIT+3];
+        int n=epoll_wait(ep,events,LIMIT+3,-1);
+        if (n<0 && errno!=EINTR) fail("epoll_wait");
+        bool pending=false;
+        for (int i=0;i<n;i++) {
+            int key=events[i].data.u32;
+            if (key<LIMIT) receive(&clients[key]);
+            else if (key==LIMIT) pending=true;
+            else if (key==LIMIT+2) console();
+            else {
+                uint64_t ticks;
+                if (read(timer,&ticks,sizeof(ticks))<0) continue;
+                for (int j=0;j<LIMIT;j++)
+                    if (clients[j].fd>=0 && now()-clients[j].seen>=TIMEOUT)
+                        drop(&clients[j],"heartbeat timeout");
+            }
+        }
+        // Do not recycle a slot until all events in the batch have been handled.
+        if (pending && running) {
+            int fd=accept4(sock,NULL,NULL,SOCK_NONBLOCK);
+            if (fd<0) { if(errno!=EAGAIN && errno!=EINTR) perror("accept"); continue; }
+            int j=0;
+            while (j<LIMIT && clients[j].fd>=0) j++;
+            if (j==LIMIT) { close(fd); continue; }
+            clients[j]=(Client){.fd=fd,.led=-1,.seen=now()};
+            watch(fd,j);
+        }
+    }
+    for (int i=0;i<LIMIT;i++) if (clients[i].fd>=0) close(clients[i].fd);
+    close(timer); close(sock); close(ep);
+    return 0;
+}

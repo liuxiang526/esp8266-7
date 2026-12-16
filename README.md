@@ -1,7 +1,17 @@
 # esp8266-7
 智慧寝室温湿度监测系统
 
-## 使用方法
+## V2.0 三节点网关演示
+
+在 Windows 的 CMD 或 PowerShell 中运行以下命令。请先将终端切换到本工程根目录，使用已安装 GCC、Make 和 Python 3.11 以上版本的 Ubuntu 24.04。
+
+~~~cmd
+wsl -d Ubuntu-24.04 -- make -C gateway demo
+~~~
+
+看到两条温湿度读数和一条 LED 状态后，输入 list 查看三台模拟设备，on 和 off 控制模拟灯，quit 退出。演示只在本机运行，不需要接开发板。参见[网关协议与测试](gateway/README.md)。
+
+## 单板固件使用方法
 
 项目使用 NodeMCU ESP8266 和 DHT11，每 2 秒采样一次，同时更新串口、TFT 和本地网页。
 
