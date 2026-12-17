@@ -61,6 +61,18 @@ void loop() {
     uint32_t now = millis();
     if (now - lastRead < 2000) return;
     lastRead = now;
+#if NODE_ID == 2
+    // Space ADC reads apart so WiFi can run between conversions.
+    uint32_t sum = 0;
+    for (int i = 0; i < 8; ++i) {
+        sum += analogRead(A0);
+        delay(10);
+    }
+    const unsigned raw = (sum + 4) / 8;
+    // Provisional dark-high scale until measured under cover and bright light.
+    const unsigned brightness = ((1023u - raw) * 100u + 511u) / 1023u;
+    Serial.printf("ESP002 A0=%u  Light=%u%% (relative)\n", raw, brightness);
+#endif
     float h = dht.readHumidity();
     float t = dht.readTemperature();
 #ifdef NETWORK_NODE
