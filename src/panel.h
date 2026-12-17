@@ -8,21 +8,31 @@ namespace panel {
 Adafruit_ST7735 lcd(D8, D1, D0); // SCK D5, MOSI D7.
 static int previousSecond=-1, previous[2]={MISSING,MISSING};
 
+// Reset the write window on each scanline to prevent cumulative row skew.
+static void paintRows(int y, int count) {
+    lcd.startWrite();
+    for (int row=0;row<count;++row) {
+        lcd.setAddrWindow(0,y+row,FACE_W,1);
+        lcd.writePixels(tile+row*FACE_W,FACE_W);
+    }
+    lcd.endWrite();
+}
+
 void begin() {
-    lcd.initR(INITR_GREENTAB);
+    lcd.initR(INITR_BLACKTAB);
     lcd.setRotation(0);
-    lcd.setSPISpeed(16000000);
+    lcd.setSPISpeed(8000000);
     lcd.fillScreen(night);
     clock_tile(-1);
-    lcd.drawRGBBitmap(0,9,tile,FACE_W,TILE_H);
+    paintRows(9,TILE_H);
     for (int row=0;row<2;row++) {
         int y=49+55*row;
         reading_tile(row,MISSING,0);
-        lcd.drawRGBBitmap(0,y,tile,FACE_W,9);
+        paintRows(y,9);
         reading_tile(row,MISSING,9);
-        lcd.drawRGBBitmap(0,y+9,tile,FACE_W,TILE_H);
+        paintRows(y+9,TILE_H);
         reading_tile(row,MISSING,41);
-        lcd.drawRGBBitmap(0,y+41,tile,FACE_W,9);
+        paintRows(y+41,9);
     }
 }
 
@@ -33,7 +43,7 @@ void tick(RoomClock &clock) {
     if (sec==previousSecond) return;
     clock_tile(sec);
     if (previousSecond<0 || sec/60!=previousSecond/60) {
-        lcd.drawRGBBitmap(0,9,tile,FACE_W,TILE_H);
+        paintRows(9,TILE_H);
     } else {
         lcd.startWrite();
         lcd.setAddrWindow(100,23,21,16);
@@ -52,7 +62,7 @@ void update(float t,float h) {
         if (previous[row]==values[row]) continue;
         previous[row]=values[row];
         reading_tile(row,values[row],9);
-        lcd.drawRGBBitmap(0,58+row*55,tile,FACE_W,TILE_H);
+        paintRows(58+row*55,TILE_H);
     }
 }
 }
