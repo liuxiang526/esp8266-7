@@ -95,9 +95,10 @@ function render(){
  $('banner').textContent=pending.length?'待恢复 · '+pending.map(([n,k])=>labels[n-1]+' '+kinds[k]).join('　/　'):'';
  $('cards').innerHTML=devices.map((d,i)=>{
  const ok=d.status==='ok'&&d.latest, [ts,t,h]=ok?d.latest:[null,null,null];
+ const light=d.id==='ESP002' ? '<div class="row meta"><span>相对光照</span><strong>'+(ok && d.light!=null ? d.light+'%' : '—')+'</strong></div>' : '';
  const quality=!ok?({waiting:'等待采样',offline:'离线',error:'传感器故障'}[d.status]||'暂无数据'):
  [t<s.temp[0]?'偏冷':t>s.temp[1]?'偏热':'',h<s.rh[0]?'干燥':h>s.rh[1]?'潮湿':''].filter(Boolean).join(' · ')||'舒适';
- return '<article style="--c:'+colors[i]+'"><div class="row"><h2>'+dot(i)+'　<small>'+d.id+'</small></h2><span class="chip '+(quality==='舒适'?'':'warn')+'">'+(ok?'在线 · ':'')+quality+'</span></div><div class="metrics">'+dial(t,'°C','温度',50,colors[i])+dial(h,'%','相对湿度',100,colors[i])+'</div><div class="row meta"><span>今日均值 '+(d.today[0]==null?'—':d.today[0].toFixed(1)+' °C / '+d.today[1].toFixed(1)+'%')+'</span><span>'+(ts?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
+ return '<article style="--c:'+colors[i]+'"><div class="row"><h2>'+dot(i)+'　<small>'+d.id+'</small></h2><span class="chip '+(quality==='舒适'?'':'warn')+'">'+(ok?'在线 · ':'')+quality+'</span></div><div class="metrics">'+dial(t,'°C','温度',50,colors[i])+dial(h,'%','相对湿度',100,colors[i])+'</div>'+light+'<div class="row meta"><span>今日均值 '+(d.today[0]==null?'—':d.today[0].toFixed(1)+' °C / '+d.today[1].toFixed(1)+'%')+'</span><span>'+(ts?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
  }).join('');
  const [a,b]=devices.map(d=>d.status==='ok'?d.latest:null);
  $('diff').textContent=(a&&b?'当前温差 '+Math.abs(a[1]-b[1]).toFixed(1)+' °C　湿度差 '+Math.abs(a[2]-b[2]).toFixed(1)+' 个百分点　':'')+'共 '+devices.reduce((n,d)=>n+d.summary[0],0)+' 条记录 · 横轴按已有数据展开';

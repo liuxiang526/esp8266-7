@@ -29,8 +29,8 @@ void begin() {
 }
 
 bool sendFrame(uint8_t type, const uint8_t *payload=nullptr, uint8_t len=0) {
-    uint8_t buf[13]={0xaa,0x55,1,type,0,id,0,len};
-    if (len>4) return false;
+    uint8_t buf[14]={0xaa,0x55,1,type,0,id,0,len};
+    if (len>5) return false;
     if (len) memcpy(buf+8,payload,len);
     for (int i=0;i<8+len;i++) buf[8+len]^=buf[i];
     if (client.write(buf,9+len)==size_t(9+len)) return true;
@@ -39,7 +39,7 @@ bool sendFrame(uint8_t type, const uint8_t *payload=nullptr, uint8_t len=0) {
     return false;
 }
 
-void report(float t, float h) {
+void report(float t, float h, uint8_t light=0) {
     if (!linked || id==3) return;
     if (isnan(t) || isnan(h)) {
         sendFrame(6);
@@ -47,8 +47,8 @@ void report(float t, float h) {
     }
     if (millis()-lastData<5000) return;
     uint16_t a=uint16_t(lroundf(t*10)), b=uint16_t(lroundf(h*10));
-    uint8_t payload[]={uint8_t(a>>8),uint8_t(a),uint8_t(b>>8),uint8_t(b)};
-    if (sendFrame(2,payload,4)) {
+    uint8_t payload[]={uint8_t(a>>8),uint8_t(a),uint8_t(b>>8),uint8_t(b),light};
+    if (sendFrame(2,payload,id==2 ? 5 : 4)) {
         lastData=millis();
         Serial.printf("TX ESP%03u %.1f C %.1f %%\n",unsigned(id),t,h);
     }

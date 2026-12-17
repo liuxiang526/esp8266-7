@@ -79,7 +79,11 @@ void loop() {
     float h = dht.readHumidity();
     float t = dht.readTemperature();
 #ifdef NETWORK_NODE
+    #if NODE_ID == 2
+    uplink::report(t,h,brightness);
+#else
     uplink::report(t,h);
+#endif
 #endif
     if (NODE_ID==1) panel::update(t, h);
     if (isnan(h) || isnan(t)) {

@@ -59,7 +59,7 @@ static Client *lookup(int id) {
 }
 static void drop(Client *c, const char *why) {
     printf("OFFLINE ESP%03d %s\n",c->id,why);
-    if (c->id) record(c->id,"offline",0,0);
+    if (c->id) record(c->id,"offline",0,0,-1);
     close(c->fd);
     c->fd=-1;
 }
@@ -68,7 +68,7 @@ static bool handle(Client *c, const uint8_t *p, int n) {
     if (!c->id) {
         if (type!=REG || !id || n || lookup(id)) return false;
         c->id=id;
-        record(id,"waiting",0,0);
+        record(id,"waiting",0,0,-1);
         printf("ONLINE ESP%03d\n",id);
         return true;
     }
@@ -81,17 +81,17 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         c->seen=now();
         break;
     case DATA:
-        if (id==3 || n!=4 || u16(p+10)>1000) return false;
+        if (id==3 || (n!=4 && !(id==2 && n==5 && p[12]<=100)) || u16(p+10)>1000) return false;
         c->temp=(int16_t)u16(p+8);
         c->rh=u16(p+10);
         c->sample=true;
-        record(id,"ok",c->temp,c->rh);
+        record(id,"ok",c->temp,c->rh,n==5 ? p[12] : -1);
         printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
         break;
     case SENSOR_ERROR:
         if (id==3 || n) return false;
         c->sample=false;
-        record(id,"error",0,0);
+        record(id,"error",0,0,-1);
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
     case ACK:

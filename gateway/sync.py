@@ -20,6 +20,8 @@ def init(db):
                                            PRIMARY KEY(node,ts));
         CREATE TABLE IF NOT EXISTS devices(node INTEGER PRIMARY KEY, seen INTEGER, state TEXT);
     """)
+    if not any(c[1]=='light' for c in db.execute('PRAGMA table_info(readings)')):
+        db.execute('ALTER TABLE readings ADD COLUMN light INTEGER')
 
 
 def receive(db, obj, now):
@@ -29,9 +31,11 @@ def receive(db, obj, now):
     if not isinstance(rows,list) or len(rows)>32 or not isinstance(states,list) or len(states)>2:
         raise ValueError()
     for row in rows:
-        if not isinstance(row,list) or len(row)!=4 or any(type(x)!=int for x in row):
+        if not isinstance(row,list) or len(row) not in (4,5) or any(type(x)!=int for x in row):
             raise ValueError()
-        n,ts,t,h = row
+        n,ts,t,h = row[:4]
+        if len(row)==5 and (n!=2 or not 0<=row[4]<=100):
+            raise ValueError()
         if n not in (1,2) or not 0<ts<=now+30 or not -500<=t<=1000 or not 0<=h<=1000:
             raise ValueError()
     for item in states:
@@ -42,7 +46,8 @@ def receive(db, obj, now):
                 or state not in ('ok','waiting','offline','error')):
             raise ValueError()
     with db:
-        db.executemany('INSERT OR IGNORE INTO readings VALUES(?,?,?,?)',rows)
+        db.executemany('INSERT OR IGNORE INTO readings VALUES(?,?,?,?,?)',
+                       [r if len(r)==5 else r+[None] for r in rows])
         for n,ts,state in states:
             if state=='ok' and not db.execute('SELECT 1 FROM readings WHERE node=? AND ts=?',
                                               (n,ts)).fetchone():
@@ -54,7 +59,7 @@ def receive(db, obj, now):
 
 def batch(db, cursor):
     db.execute('BEGIN')
-    rows = db.execute('SELECT rowid,node,ts,temp,rh FROM readings WHERE rowid>? ORDER BY rowid LIMIT 32',
+    rows = db.execute('SELECT rowid,node,ts,temp,rh,light FROM readings WHERE rowid>? ORDER BY rowid LIMIT 32',
                       (cursor,)).fetchall()
     states = db.execute('SELECT node,seen,state FROM devices WHERE node IN (1,2)').fetchall()
     return rows, states
@@ -78,7 +83,7 @@ def upload(stop):
             if not rows and previous==states:
                 delay=2
                 continue
-            body=json.dumps(dict(mode='live',rows=[r[1:] for r in rows],states=states),
+            body=json.dumps(dict(mode='live',rows=[r[1:] if r[-1] is not None else r[1:5] for r in rows],states=states),
                             separators=(',',':')).encode()
             req=urllib.request.Request(cfg['url'],data=body,headers={'Content-Type':'application/json',
                                       'Authorization':'Bearer '+cfg['token']})

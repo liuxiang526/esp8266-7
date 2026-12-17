@@ -22,6 +22,15 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(d['status'],'ok')
         self.assertEqual(snapshot(self.db,220,600)['devices'][0]['status'],'offline')
 
+    def test_light(self):
+        for row in [[1,200,210,500,1],[2,200,210,500,101],[2,200,210,500,-1]]:
+            with self.assertRaises(ValueError):
+                sync.receive(self.db,dict(self.msg,rows=[row]),201)
+        for light in (0,72,100):
+            ts=200+light
+            sync.receive(self.db,dict(self.msg,rows=[[2,ts,210,500,light]]),ts)
+            self.assertEqual(snapshot(self.db,ts,600)['devices'][1]['light'],light)
+
     def test_validation(self):
         for bad in [dict(mode='demo'),dict(rows=[[1,200,200,1001]]),dict(states=[[3,200,'ok']]),
                     dict(rows=[[1,400,1,2]]),dict(rows=None)]:

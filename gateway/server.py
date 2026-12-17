@@ -28,18 +28,23 @@ WINDOWS = {'10m': 600, '1h': 3600, '24h': 86400, '7d': 604800}
 
 def snapshot(db, now, span):
     result = []
+    has_light = any(c[1]=='light' for c in db.execute('PRAGMA table_info(readings)'))
     for node in (1, 2):
         state = db.execute('SELECT seen,state FROM devices WHERE node=?', (node,)).fetchone()
         status = state[1] if state and now-state[0] <= 15 else 'offline'
         latest = db.execute('SELECT ts,temp/10.,rh/10. FROM readings WHERE node=? '
                             'ORDER BY ts DESC,rowid DESC LIMIT 1', (node,)).fetchone()
+        light = None
+        if node==2 and latest and has_light:
+            light = db.execute('SELECT light FROM readings WHERE node=2 AND ts=? '
+                               'ORDER BY rowid DESC LIMIT 1', (latest[0],)).fetchone()[0]
         params = (node, now-span, now)
         summary = db.execute('SELECT count(*),min(temp)/10.,max(temp)/10.,min(rh)/10.,max(rh)/10. '
                              'FROM readings WHERE node=? AND ts BETWEEN ? AND ?', params).fetchone()
         points = db.execute('SELECT max(ts),round(avg(temp)/10.,2),round(avg(rh)/10.,2) '
                             'FROM readings WHERE node=? AND ts BETWEEN ? AND ? '
                             'GROUP BY ts/? ORDER BY max(ts)', (*params, max(1, span//480))).fetchall()
-        result.append(dict(id=f'ESP{node:03}', status=status, latest=latest,
+        result.append(dict(id=f'ESP{node:03}', status=status, latest=latest, light=light,
                            summary=summary, points=points))
     return dict(now=now, span=span, devices=result)
 
