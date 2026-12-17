@@ -1,5 +1,6 @@
 """Run the live C gateway and its read-only dashboard inside WSL."""
 import os
+import sync
 import csv
 import monitor
 import discovery
@@ -55,6 +56,7 @@ def export(db, now, span):
 
 
 CLOUD = os.environ.get("DORM_CLOUD") == "1"
+RECEIVER = CLOUD and os.getenv("DORM_RECEIVER") == "1"
 MODE = "live"
 
 
@@ -85,7 +87,35 @@ class Handler(BaseHTTPRequestHandler):
             return 'guest'
         return None
 
+    def cloud_post(self):
+        try:
+            if self.path == '/api/upload':
+                expected = ('Bearer '+self.server.upload_key).encode()
+                if not secrets.compare_digest(self.headers.get('Authorization','').encode(), expected):
+                    return self.send_error(403)
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0 < size <= 2048 or self.headers.get_content_type() != 'application/json':
+                return self.send_error(400)
+            body=json.loads(self.rfile.read(size))
+            if self.path=='/api/login':
+                if not isinstance(body,dict) or not isinstance(body.get('code'),str):
+                    return self.send_error(400)
+                for role, code in self.server.codes.items():
+                    if secrets.compare_digest(code.encode(),body['code'].encode()):
+                        return self.reply(json.dumps({'token':self.server.keys[role]}).encode(),
+                                          'application/json')
+                return self.send_error(401)
+            with closing(sqlite3.connect(DB)) as db:
+                sync.receive(db,body,int(time.time()))
+            self.reply(json.dumps({'accepted':len(body['rows'])}).encode(),'application/json')
+        except (ValueError,OverflowError,RecursionError):
+            self.send_error(400)
+        except sqlite3.Error:
+            self.send_error(503)
+
     def do_POST(self):
+        if RECEIVER and self.path in ('/api/login','/api/upload'):
+            return self.cloud_post()
         if self.role() != 'admin':
             return self.send_error(403)
         if self.path == '/api/simulation' and MODE == 'demo' and simulation:
@@ -120,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         if url.path == '/':
-            return self.reply(PAGE.read_bytes().replace(b'__MODE__', MODE.encode()), 'text/html; charset=utf-8')
+            return self.reply(PAGE.read_bytes().replace(b'__MODE__', MODE.encode()).replace(b'__REMOTE__',str(int(RECEIVER)).encode()), 'text/html; charset=utf-8')
         role = self.role()
         if role is None:
             return self.send_error(401)
@@ -170,6 +200,22 @@ def start_http(port, keys, mobile):
 
 def main():
     global MODE, DB, scanner, simulation
+    if RECEIVER:
+        DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        cfg=json.loads((DB.parent/'receiver.json').read_text())
+        with closing(sqlite3.connect(DB)) as db:
+            sync.init(db)
+            monitor.init(db)
+        keys={role:secrets.token_hex(24) for role in ('admin','viewer')}
+        with ThreadingHTTPServer(('127.0.0.1',18091),Handler) as http:
+            http.keys=keys
+            http.codes=cfg['codes']
+            http.upload_key=cfg['upload']
+            http.hosts=['127.0.0.1:18091']
+            http.mobile=True
+            threading.Thread(target=monitor.monitor,args=(DB,threading.Event()),daemon=True).start()
+            http.serve_forever()
+        return 0
     demo = sys.argv[1:] == ['--demo']
     MODE = 'demo' if demo else 'live'
     if demo:
@@ -214,6 +260,8 @@ def main():
         print(f'{MODE} http://127.0.0.1:{port}/  Access codes: {codes}',flush=True)
         threading.Thread(target=monitor.monitor, args=(DB,stop), daemon=True).start()
         stack.callback(stop.set)
+        if not demo and not CLOUD and sync.CONFIG.exists():
+            threading.Thread(target=sync.upload,args=(stop,),daemon=True).start()
         if demo:
             udp_port = 18085 if CLOUD else discovery.PORT
             simulation = discovery.Simulation(simulate, udp_port)

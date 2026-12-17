@@ -11,6 +11,14 @@ ESP001 使用原有 D2 和 TFT 接线。屏幕上方为 24 小时时钟和小号
 
 字形已预生成，编译无须 Node.js。需调整字形时可用安装了 sharp 的 Node.js 运行 node tools/digits.cjs。tools/preview.c 可用 GCC 编译，传入当天秒数及温湿度的十倍整数，输出 128×160 RGB888 原始像素。tools/test_clock.c 验证校时帧、跨天和毫秒计数回绕。
 
+## V3.1 实测数据同步
+
+本地实物网关检测到 WSL 用户目录 ~/.local/share/esp8266-7/upstream.json 后启动 HTTPS 同步。配置包含 url（指向 /api/upload）和独立的 token，文件权限应为 600。也可从 gateway 目录单独运行 python3 sync.py，同一数据库只启用一个上传进程。每批最多 32 条，收到确认才更新 sent.row。演示数据库不参与。换服务器时需要重新初始化对应的同步进度。
+
+云端在原部署目录增加 sync.py，更新 server.py、index.html、publish.py。在服务用户的 ~/.local/share/esp8266-7/receiver.json 设置 codes（admin 和 viewer 两个不同的字符串）和 upload（独立随机密钥），只允许服务用户读取。为 dorm-web 和 dorm-mqtt 同时设置 DORM_RECEIVER=1，运行网页时保留 DORM_CLOUD=1 并去掉 --demo。限制 /api/login 的请求频率，保持 HTTPS。网页使用访问码换取会话令牌，修改访问码后重启网页服务以失效旧令牌。上传密钥和访问码均不提交到仓库。
+
+实测与模拟数据分别保存在 live.sqlite3 和 demo.sqlite3。云端只向本机 Mosquitto 发布最新实测数据，主题为 dorm/live/ESP001/data 和 dorm/live/ESP002/data。网页历史图表保留原采样时间。没有新上报时，节点会显示离线。
+
 ## V3.0 云端双节点模拟
 
 仅用于新的 Ubuntu 22.04 或 24.04 ECS。检查 cloud/install.sh 后在仓库根目录以 root 运行 bash cloud/install.sh。脚本安装依赖和 Mosquitto，创建非登录用户 dorm-esp，将应用安装到 /opt/dorm-esp.*，启用 dorm-web 和 dorm-mqtt 两个 systemd 服务。再次部署会产生新的版本目录，保留数据目录。不会自动更改云安全组或配置公网入口。

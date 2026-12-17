@@ -46,7 +46,7 @@ dialog{width:min(420px,94%);padding:24px}dialog::backdrop{background:#0b1f2c88}f
 <dialog id="modal"><form id="form"><div class="row"><h2 id="title"></h2><button type="button" id="close">关闭</button></div>
 <div id="fields"></div><p id="error" role="alert"></p><button class="primary" id="submit">保存</button></form></dialog>
 <script>
-const $=id=>document.getElementById(id),mode='__MODE__',demo=mode==='demo';
+const $=id=>document.getElementById(id),mode='__MODE__',remote='__REMOTE__'==='1',demo=mode==='demo';
 $('mode').textContent=demo?'模拟数据':'实物数据';$('mode').classList.toggle('demo',demo);
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 let colors=[],labels=[],data,range='10m',request,edit=false;
@@ -85,7 +85,8 @@ function render(){
  if(!data)return;
  const css=getComputedStyle(document.documentElement);colors=['--a','--b'].map(v=>css.getPropertyValue(v).trim());
  const {devices,settings:s,alarms}=data;labels=s.names;
- discoveryPanel(devices);
+ if(remote)$('discovery').hidden=true;
+ else discoveryPanel(devices);
  $('content').hidden=false;$('settings').hidden=data.role!=='admin';
  $('account').textContent=({admin:'管理员 · 退出',viewer:'访客 · 退出',guest:'登录'})[data.role];
  $('clock').textContent=fmt(data.now)+' 更新 · '+devices.filter(d=>d.status!=='offline').length+'/2 节点在线';
@@ -140,7 +141,7 @@ function openForm(settings){
  const s=data.settings;
  $('fields').innerHTML='<div class="grid">'+['names','temp','rh'].map((key,k)=>s[key].map((v,i)=>
  '<div><small>'+(!k?'ESP00'+(i+1)+' 名称':(k===1?'温度 °C':'湿度 %')+(i?' 上限':' 下限'))+'</small><input required name="'+key+'" '+(!k?'maxlength="12"':'type="number" step="0.1" min="'+(k===1?-40:0)+'" max="100"')+' value="'+esc(v)+'"></div>').join('')).join('')+'</div><br><small>两台设备共用阈值。超出范围报警，恢复到范围内后自动记录恢复时间。</small>';
- }else $('fields').innerHTML='<small>输入本次网关启动时生成的管理员或访客访问码。</small><input required type="password" autocomplete="off" placeholder="访问码" name="code">';
+ }else $('fields').innerHTML='<small>输入管理员或访客访问码。</small><input required type="password" autocomplete="off" placeholder="访问码" name="code">';
  if(!$('modal').open)$('modal').showModal();
 }
 $('close').onclick=()=>$('modal').close();
@@ -154,7 +155,13 @@ $('form').onsubmit=async e=>{
  const res=await fetch('/api/settings',{method:'POST',headers:{...auth(),'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!res.ok)throw Error('保存失败，请检查名称是否重复、下限是否小于上限。');
  }else{
- const code=f.get('code').trim();
+ let code=f.get('code').trim();
+ if(remote){
+  const login=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+  if(login.status===429)throw Error('尝试过于频繁，请稍后再试。');
+  if(!login.ok)throw Error('访问码无效');
+  code=(await login.json()).token;
+ }
  const res=await fetch('/api/devices',{headers:{Authorization:'Bearer '+code}});
  if(!res.ok)throw Error('访问码无效，请核对当前网关的访问码。');
  sessionStorage[keyName]=code;

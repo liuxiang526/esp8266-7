@@ -1,0 +1,101 @@
+"""Authenticated HTTPS transport for the real gateway. Demo data is never read."""
+import json
+import sqlite3
+import threading
+import time
+import urllib.request
+from contextlib import closing
+from pathlib import Path
+
+BASE = Path.home()/'.local/share/esp8266-7'
+CONFIG = BASE/'upstream.json'
+CURSOR = BASE/'sent.row'
+LIVE = BASE/'live.sqlite3'
+
+
+def init(db):
+    db.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS readings(node INTEGER, ts INTEGER, temp INTEGER, rh INTEGER,
+                                           PRIMARY KEY(node,ts));
+        CREATE TABLE IF NOT EXISTS devices(node INTEGER PRIMARY KEY, seen INTEGER, state TEXT);
+    """)
+
+
+def receive(db, obj, now):
+    if not isinstance(obj,dict) or obj.get('mode') != 'live':
+        raise ValueError()
+    rows, states = obj.get('rows'), obj.get('states')
+    if not isinstance(rows,list) or len(rows)>32 or not isinstance(states,list) or len(states)>2:
+        raise ValueError()
+    for row in rows:
+        if not isinstance(row,list) or len(row)!=4 or any(type(x)!=int for x in row):
+            raise ValueError()
+        n,ts,t,h = row
+        if n not in (1,2) or not 0<ts<=now+30 or not -500<=t<=1000 or not 0<=h<=1000:
+            raise ValueError()
+    for item in states:
+        if not isinstance(item,list) or len(item)!=3:
+            raise ValueError()
+        n,ts,state=item
+        if (type(n)!=int or n not in (1,2) or type(ts)!=int or not 0<ts<=now+30
+                or state not in ('ok','waiting','offline','error')):
+            raise ValueError()
+    with db:
+        db.executemany('INSERT OR IGNORE INTO readings VALUES(?,?,?,?)',rows)
+        for n,ts,state in states:
+            if state=='ok' and not db.execute('SELECT 1 FROM readings WHERE node=? AND ts=?',
+                                              (n,ts)).fetchone():
+                continue
+            db.execute('INSERT INTO devices VALUES(?,?,?) ON CONFLICT(node) DO UPDATE SET '
+                       'seen=excluded.seen,state=excluded.state WHERE excluded.seen>=devices.seen',
+                       (n,ts,state))
+
+
+def batch(db, cursor):
+    db.execute('BEGIN')
+    rows = db.execute('SELECT rowid,node,ts,temp,rh FROM readings WHERE rowid>? ORDER BY rowid LIMIT 32',
+                      (cursor,)).fetchall()
+    states = db.execute('SELECT node,seen,state FROM devices WHERE node IN (1,2)').fetchall()
+    return rows, states
+
+
+def upload(stop):
+    cfg=json.loads(CONFIG.read_text())
+    if not cfg['url'].startswith('https://'):
+        raise ValueError('HTTPS required')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args):
+            return None
+    opener=urllib.request.build_opener(NoRedirect())
+    cursor=int(CURSOR.read_text()) if CURSOR.exists() else 0
+    previous=None
+    delay=1
+    while not stop.wait(delay):
+        try:
+            with closing(sqlite3.connect(LIVE.as_uri()+'?mode=ro',uri=True)) as db:
+                rows, states=batch(db,cursor)
+            if not rows and previous==states:
+                delay=2
+                continue
+            body=json.dumps(dict(mode='live',rows=[r[1:] for r in rows],states=states),
+                            separators=(',',':')).encode()
+            req=urllib.request.Request(cfg['url'],data=body,headers={'Content-Type':'application/json',
+                                      'Authorization':'Bearer '+cfg['token']})
+            with opener.open(req,timeout=8) as res:
+                if res.status!=200 or json.load(res).get('accepted')!=len(rows):
+                    raise OSError('No acknowledgement')
+            if rows:
+                cursor=rows[-1][0]
+                tmp=CURSOR.with_suffix('.tmp')
+                tmp.write_text(str(cursor))
+                tmp.replace(CURSOR)
+            previous=states
+            delay=.5 if len(rows)==32 else 2
+        except (OSError,ValueError,sqlite3.Error) as exc:
+            delay=min(30,max(3,delay*2))
+            print('Cloud sync retry:',type(exc).__name__,flush=True)
+
+
+if __name__=='__main__':
+    upload(threading.Event())
