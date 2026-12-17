@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "storage.h"
 
-enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -42,6 +42,16 @@ static uint8_t check(const uint8_t *p, size_t n) {
     while (n--) sum ^= *p++;
     return sum;
 }
+// ESP001 wall time. Heartbeat deadlines continue to use CLOCK_MONOTONIC.
+static bool send_clock(int fd) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME,&ts)) return false;
+    uint32_t ms=(uint32_t)((ts.tv_sec+8*3600)%86400)*1000u+(uint32_t)(ts.tv_nsec/1000000);
+    uint8_t frame[]={0xaa,0x55,1,CLOCK_REPLY,0,1,0,4,ms>>24,ms>>16,ms>>8,ms,0};
+    frame[12]=check(frame,12);
+    return send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame);
+}
+
 static Client *lookup(int id) {
     for (int i=0;i<LIMIT;i++)
         if (clients[i].fd>=0 && clients[i].id==id) return &clients[i];
@@ -64,6 +74,8 @@ static bool handle(Client *c, const uint8_t *p, int n) {
     }
     if (id!=c->id) return false;
     switch (type) {
+    case CLOCK_REQUEST:
+        return id==1 && !n && send_clock(c->fd);
     case HEART:
         if (n) return false;
         c->seen=now();

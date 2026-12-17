@@ -1,6 +1,16 @@
 # esp8266-7
 智慧寝室温湿度监测系统
 
+## ESP01 室内温湿度时钟
+
+![128×160 竖屏效果，示例数据，按固件绘图代码放大三倍](docs/esp01-clock.png)
+
+ESP001 使用原有 D2 和 TFT 接线。屏幕上方为 24 小时时钟和小号秒数，暖橙色温度、青色相对湿度每 2 秒采样一次。历史数据仍可在网页中查询。预览为示例读数，非实拍。
+
+先更新电脑端网关并运行 python gateway/live.py，再为第一块板烧录 nodemcuv2 环境。保留本地 src/wifi_local.h，确保板子连接电脑热点。ESP001 连接后和每分钟向 WSL 网关校时。首次同步前显示横线，断线后沿用已同步的时间继续走时，断电重启需要重新校时。单板离线热点模式不能从电脑获取时间。
+
+字形已预生成，编译无须 Node.js。需调整字形时可用安装了 sharp 的 Node.js 运行 node tools/digits.cjs。tools/preview.c 可用 GCC 编译，传入当天秒数及温湿度的十倍整数，输出 128×160 RGB888 原始像素。tools/test_clock.c 验证校时帧、跨天和毫秒计数回绕。
+
 ## V3.0 云端双节点模拟
 
 仅用于新的 Ubuntu 22.04 或 24.04 ECS。检查 cloud/install.sh 后在仓库根目录以 root 运行 bash cloud/install.sh。脚本安装依赖和 Mosquitto，创建非登录用户 dorm-esp，将应用安装到 /opt/dorm-esp.*，启用 dorm-web 和 dorm-mqtt 两个 systemd 服务。再次部署会产生新的版本目录，保留数据目录。不会自动更改云安全组或配置公网入口。

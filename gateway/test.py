@@ -104,6 +104,24 @@ class Gateway(unittest.TestCase):
             if not iteration:
                 self.start(self.port)
 
+    def test_clock(self):
+        self.start()
+        sock = self.connect()
+        request = frame(7, 1)
+        sock.sendall(frame(REG, 1) + request[:5])
+        self.expect('ONLINE ESP001')
+        sock.sendall(request[5:] + frame(HEART, 1) + request)
+        for _ in range(2):
+            response = sock.recv(13, socket.MSG_WAITALL)
+            self.assertEqual(len(response), 13)
+            self.assertEqual(response, frame(8, 1, response[8:12]))
+            ms, = struct.unpack('!I', response[8:12])
+            self.assertLess(ms, 86400000)
+            expected = (int(time.time()*1000)+28800000) % 86400000
+            self.assertLess(abs((ms-expected+43200000)%86400000-43200000), 2000)
+        sock.sendall(frame(DATA, 1, struct.pack('!hH', 235, 568)))
+        self.expect('DATA ESP001 23.5 C 56.8 %')
+
     def test_stream(self):
         self.start()
         sock = self.connect()

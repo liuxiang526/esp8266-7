@@ -11,6 +11,8 @@
 #endif
 #include "panel.h"
 
+RoomClock displayTime{};
+
 DHT dht(D2, DHT11);
 ESP8266WebServer server(80);
 constexpr char ssid[] = "DHT11-8266";
@@ -44,15 +46,18 @@ void setup() {
     } else {
         Serial.println("WiFi AP failed");
     }
-    panel::begin(ap);
+    panel::begin();
 }
 
 void loop() {
 #ifdef NETWORK_NODE
-    uplink::tick();
+    uplink::tick(displayTime);
     if (NODE_ID==3) return;
 #endif
-    if (NODE_ID==1) server.handleClient();
+    if (NODE_ID==1) {
+        panel::tick(displayTime);
+        server.handleClient();
+    }
     uint32_t now = millis();
     if (now - lastRead < 2000) return;
     lastRead = now;

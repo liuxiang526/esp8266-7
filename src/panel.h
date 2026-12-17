@@ -1,66 +1,58 @@
 #pragma once
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7735.h>
+#include "face.h"
+#include "room_clock.h"
 
 namespace panel {
-// Hardware SPI: SCK D5, MOSI D7. CS, RS/DC, RES:
-Adafruit_ST7735 lcd(D8, D1, D0);
-constexpr uint16_t bg=0x0863, orange=0xFD25, blue=0x45FF, muted=0x9D56;
-constexpr int samples=60;
-uint8_t temp[samples], hum[samples];
-bool online=false;
+Adafruit_ST7735 lcd(D8, D1, D0); // SCK D5, MOSI D7.
+static int previousSecond=-1, previous[2]={MISSING,MISSING};
 
-void label(int x, int y, int size, uint16_t color, const char *text) {
-    lcd.setCursor(x,y);
-    lcd.setTextSize(size);
-    lcd.setTextColor(color,bg);
-    lcd.print(text);
-}
-
-void begin(bool ap) {
-    online=ap;
+void begin() {
     lcd.initR(INITR_GREENTAB);
     lcd.setRotation(0);
     lcd.setSPISpeed(16000000);
-    lcd.setTextWrap(false);
-    lcd.fillScreen(bg);
-    label(5,5,1,0xFFFF,"DHT11");
-    label(5,21,1,orange,"TEMP / C");
-    label(5,59,1,blue,"HUMIDITY / %");
-    label(5,98,1,muted,"2 MIN");
-    label(5,147,1,muted,ap?"http://192.168.4.1":"WiFi offline");
-    label(5,34,2,muted,"Starting");
-    memset(temp,255,sizeof(temp));
-    memset(hum,255,sizeof(hum));
-}
-
-void curve(uint8_t *data, float value, int maximum, uint16_t color) {
-    memmove(data,data+1,samples-1);
-    data[samples-1]=isnan(value)?255:137-constrain(int(value*27/maximum+0.5f),0,27);
-    for(int i=0;i<samples;i++){
-        if(data[i]==255) continue;
-        int x=5+i*2;
-        if(i && data[i-1]!=255) lcd.drawLine(x-2,data[i-1],x,data[i],color);
-        else lcd.drawPixel(x,data[i],color);
+    lcd.fillScreen(night);
+    clock_tile(-1);
+    lcd.drawRGBBitmap(0,9,tile,FACE_W,TILE_H);
+    for (int row=0;row<2;row++) {
+        int y=49+55*row;
+        reading_tile(row,MISSING,0);
+        lcd.drawRGBBitmap(0,y,tile,FACE_W,9);
+        reading_tile(row,MISSING,9);
+        lcd.drawRGBBitmap(0,y+9,tile,FACE_W,TILE_H);
+        reading_tile(row,MISSING,41);
+        lcd.drawRGBBitmap(0,y+41,tile,FACE_W,9);
     }
 }
 
-void update(float t, float h) {
-    char buf[22];
-    bool ok=isfinite(t)&&isfinite(h);
-    if(online) snprintf(buf,sizeof(buf),"WiFi %u",unsigned(WiFi.softAPgetStationNum()));
-    else strcpy(buf,"AP OFF");
-    label(81,5,1,online?0x67D4:0xF800,buf);
-    if(ok) snprintf(buf,sizeof(buf),"%5.1f ",t);
-    else strcpy(buf,"  --  ");
-    label(5,32,3,orange,buf);
-    if(ok) snprintf(buf,sizeof(buf),"%5.1f ",h);
-    else strcpy(buf,"  --  ");
-    label(5,70,3,blue,buf);
-    label(53,98,1,ok?muted:0xF800,!ok?"CHECK D2   ":h<40?"DRY        ":h>60?"HUMID      ":"RH 40-60%  ");
-    lcd.fillRect(4,109,120,30,bg);
-    for(int y=110;y<=137;y+=9) lcd.drawFastHLine(4,y,120,0x19A6);
-    curve(temp,ok?t:NAN,50,orange);
-    curve(hum,ok?h:NAN,100,blue);
+void tick(RoomClock &clock) {
+    room_advance(&clock,millis());
+    if (!clock.valid) return;
+    int sec=clock.phase/1000;
+    if (sec==previousSecond) return;
+    clock_tile(sec);
+    if (previousSecond<0 || sec/60!=previousSecond/60) {
+        lcd.drawRGBBitmap(0,9,tile,FACE_W,TILE_H);
+    } else {
+        lcd.startWrite();
+        lcd.setAddrWindow(100,23,21,16);
+        for (int y=14;y<30;y++) lcd.writePixels(tile+y*FACE_W+100,21);
+        lcd.endWrite();
+    }
+    previousSecond=sec;
+}
+
+void update(float t,float h) {
+    const int values[2]={
+        isfinite(t) && t>=-99 && t<=99 ? int(lroundf(t*10)) : MISSING,
+        isfinite(h) && h>=0 && h<=100 ? int(lroundf(h*10)) : MISSING
+    };
+    for (int row=0;row<2;row++) {
+        if (previous[row]==values[row]) continue;
+        previous[row]=values[row];
+        reading_tile(row,values[row],9);
+        lcd.drawRGBBitmap(0,58+row*55,tile,FACE_W,TILE_H);
+    }
 }
 }

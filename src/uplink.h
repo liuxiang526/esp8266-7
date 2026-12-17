@@ -2,6 +2,7 @@
 #include <ESP8266WiFi.h>
 #include <WiFiUdp.h>
 #include "wifi_local.h"
+#include "room_clock.h"
 
 namespace uplink {
 constexpr uint8_t id = NODE_ID;
@@ -10,7 +11,8 @@ constexpr uint16_t port = 18080;
 WiFiClient client;
 uint32_t lastTry, lastBeat, lastData, lastWifi;
 bool linked=false, led=false;
-uint8_t command[10], used=0;
+uint32_t lastSyncRequest;
+uint8_t command[id==1?13:10], used=0;
 
 void begin() {
     if (id==3) {
@@ -88,7 +90,7 @@ void discover(uint32_t now) {
     }
 }
 
-void tick() {
+void tick(RoomClock &clock) {
     uint32_t now=millis();
     if (!WiFi.isConnected()) {
         if (listening) udp.stop();
@@ -118,10 +120,15 @@ void tick() {
         used=0;
         if (!sendFrame(1)) return;
         linked=true;
+        lastSyncRequest=now-60000u;
         lastBeat=now;
         lastData=now-5000;
         Serial.printf("TCP ESP%03u connected\n",unsigned(id));
         if (id==3) ack();
+    }
+    if (id==1 && now-lastSyncRequest>=60000u) {
+        if (!sendFrame(7)) return;
+        lastSyncRequest=now;
     }
     if (now-lastBeat>=5000) {
         lastBeat=now;
@@ -131,8 +138,18 @@ void tick() {
         int v=client.read();
         if (v<0) break;
         command[used++]=uint8_t(v);
-        if (used!=10) continue;
+        if (used!=sizeof(command)) continue;
         used=0;
+        if (id==1) {
+            if (!room_sync(&clock,command,millis())) {
+                client.abort();
+                linked=false;
+                return;
+            }
+            unsigned sec=clock.phase/1000;
+            Serial.printf("PC time %02u:%02u:%02u UTC+8\n",sec/3600,sec/60%60,sec%60);
+            continue;
+        }
         const uint8_t prefix[]={0xaa,0x55,1,4,0,3,0,1};
         uint8_t sum=0;
         for (auto b:command) sum^=b;
