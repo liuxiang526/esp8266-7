@@ -69,8 +69,11 @@ void loop() {
         delay(10);
     }
     const unsigned raw = (sum + 4) / 8;
-    // Provisional dark-high scale until measured under cover and bright light.
-    const unsigned brightness = ((1023u - raw) * 100u + 511u) / 1023u;
+    // ESP002: flashlight and covered averages, rounded to ADC counts.
+    constexpr unsigned bright = 82, dark = 833;
+    constexpr unsigned span = dark - bright;
+    const unsigned brightness = raw <= bright ? 100u : raw >= dark ? 0u :
+        ((dark - raw) * 100u + span / 2) / span;
     Serial.printf("ESP002 A0=%u  Light=%u%% (relative)\n", raw, brightness);
 #endif
     float h = dht.readHumidity();
