@@ -31,12 +31,16 @@ def receive(db, obj, now):
     if not isinstance(rows,list) or len(rows)>32 or not isinstance(states,list) or len(states)>2:
         raise ValueError()
     for row in rows:
-        if not isinstance(row,list) or len(row) not in (4,5) or any(type(x)!=int for x in row):
+        if not isinstance(row,list) or len(row) not in (4,5):
             raise ValueError()
         n,ts,t,h = row[:4]
-        if len(row)==5 and (n!=2 or not 0<=row[4]<=100):
+        if type(n)!=int or type(ts)!=int or n not in (1,2) or not 0<ts<=now+30:
             raise ValueError()
-        if n not in (1,2) or not 0<ts<=now+30 or not -500<=t<=1000 or not 0<=h<=1000:
+        if len(row)==5 and (n!=2 or type(row[4])!=int or not 0<=row[4]<=100):
+            raise ValueError()
+        if len(row)==5 and t is None and h is None:
+            continue
+        if type(t)!=int or type(h)!=int or not -500<=t<=1000 or not 0<=h<=1000:
             raise ValueError()
     for item in states:
         if not isinstance(item,list) or len(item)!=3:
@@ -46,10 +50,10 @@ def receive(db, obj, now):
                 or state not in ('ok','waiting','offline','error')):
             raise ValueError()
     with db:
-        db.executemany('INSERT OR IGNORE INTO readings VALUES(?,?,?,?,?)',
+        db.executemany('INSERT OR IGNORE INTO readings(node,ts,temp,rh,light) VALUES(?,?,?,?,?)',
                        [r if len(r)==5 else r+[None] for r in rows])
         for n,ts,state in states:
-            if state=='ok' and not db.execute('SELECT 1 FROM readings WHERE node=? AND ts=?',
+            if state=='ok' and not db.execute('SELECT 1 FROM readings WHERE node=? AND ts=? AND temp IS NOT NULL',
                                               (n,ts)).fetchone():
                 continue
             db.execute('INSERT INTO devices VALUES(?,?,?) ON CONFLICT(node) DO UPDATE SET '

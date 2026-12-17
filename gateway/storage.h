@@ -33,11 +33,15 @@ static void record(int node, const char *state, int temp, int rh, int light) {
         "INSERT INTO devices VALUES(%d,CAST(strftime('%%s','now') AS INTEGER),%Q) "
         "ON CONFLICT(node) DO UPDATE SET seen=excluded.seen,state=excluded.state;",
         node,state);
-    if (!strcmp(state,"ok")) {
+    bool complete=!strcmp(state,"ok");
+    if (complete || light>=0) {
         char transaction[768];
+        char climate[48]="NULL,NULL";
+        if (complete) sqlite3_snprintf(sizeof(climate),climate,"%d,%d",temp,rh);
         sqlite3_snprintf(sizeof(transaction),transaction,
-            "BEGIN;%s INSERT INTO readings VALUES(%d,CAST(strftime('%%s','now') AS INTEGER),%d,%d,NULLIF(%d,-1));COMMIT;",
-            sql,node,temp,rh,light);
+            "BEGIN;%s INSERT INTO readings(node,ts,temp,rh,light) "
+            "VALUES(%d,CAST(strftime('%%s','now') AS INTEGER),%s,NULLIF(%d,-1));COMMIT;",
+            sql,node,climate,light);
         if (sqlite3_exec(db,transaction,NULL,NULL,NULL)==SQLITE_OK) return;
         fprintf(stderr,"Sample write: %s\n",sqlite3_errmsg(db));
         sqlite3_exec(db,"ROLLBACK",NULL,NULL,NULL);

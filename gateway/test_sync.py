@@ -2,7 +2,8 @@ import sqlite3
 import unittest
 
 import sync
-from server import snapshot
+from server import snapshot, Sessions
+from unittest.mock import patch
 
 
 class SyncTests(unittest.TestCase):
@@ -30,6 +31,43 @@ class SyncTests(unittest.TestCase):
             ts=200+light
             sync.receive(self.db,dict(self.msg,rows=[[2,ts,210,500,light]]),ts)
             self.assertEqual(snapshot(self.db,ts,600)['devices'][1]['light'],light)
+
+    def test_partial_light(self):
+        rows=[[2,101,211,500,0],[2,111,None,None,100]]
+        sync.receive(self.db,dict(mode='live',rows=rows,states=[[2,111,'error']]),112)
+        view=snapshot(self.db,112,600)['devices'][1]
+        self.assertEqual(view['lightStats'],(0,50,100))
+        self.assertEqual(view['lightPoints'],[(101,0),(111,100)])
+        self.assertEqual(view['points'],[(101,21.1,50)])
+        self.assertEqual(view['status'],'error')
+        for row in [[2,115,None,100,50],[1,115,None,None,12],[2,115,None,None,True]]:
+            with self.assertRaises(ValueError):
+                sync.receive(self.db,dict(self.msg,rows=[row]),115)
+
+    def test_sessions(self):
+        sessions=Sessions()
+        with patch('server.time.monotonic',return_value=1):
+            a=sessions.issue('admin')
+            b=sessions.issue('viewer')
+            self.assertEqual(sessions.lookup(a, revoke=True),'admin')
+            self.assertIsNone(sessions.lookup(a))
+            self.assertEqual(sessions.lookup(b),'viewer')
+        with patch('server.time.monotonic',return_value=30000):
+            self.assertIsNone(sessions.lookup(b))
+
+    def test_legacy_schema_and_sparse_history(self):
+        db=sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE readings(node,ts,temp,rh,PRIMARY KEY(node,ts))')
+        db.execute('INSERT INTO readings VALUES(2,1,220,450)')
+        sync.init(db)
+        sync.init(db)
+        rows=[[2,100,200,400,0],[2,106,220,500,99]]
+        sync.receive(db,dict(mode='live',rows=rows,states=[]),120)
+        view=snapshot(db,120,86400)['devices'][1]
+        self.assertEqual(view['lightStats'],(0,49.5,99))
+        self.assertEqual(view['lightPoints'],[(100,0),(106,99)])
+        self.assertEqual(snapshot(db,800,600)['devices'][1]['lightPoints'],[])
 
     def test_validation(self):
         for bad in [dict(mode='demo'),dict(rows=[[1,200,200,1001]]),dict(states=[[3,200,'ok']]),

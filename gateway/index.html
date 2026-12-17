@@ -25,6 +25,32 @@ dialog{width:min(420px,94%);padding:24px}dialog::backdrop{background:#0b1f2c88}f
 #peers>div{padding:15px;background:var(--bg);border-radius:12px;margin:15px 0}
 #peers p{margin-top:8px}#peers button{padding:5px 10px;font-size:13px}
 @media(max-width:820px){#peers{margin:12px 0}#peers>div{margin:0}}
+/* A distinct amber scale separates brightness from node colors. */
+:root{--sun:#b66406;--glow:#fff5dc;--bg:#f2f6f8;--a:#007c72;--b:#674dc1}
+:root.dark{--sun:#ffc864;--glow:#392f20}
+header{background:linear-gradient(115deg,#0d2536,#14454b)}
+article,section,dialog{box-shadow:0 5px 20px #19334608}
+article{border-top:1px solid var(--line);position:relative;overflow:hidden}
+article:before{content:"";position:absolute;inset:0 0 auto;height:4px;background:linear-gradient(100deg,var(--c),transparent)}
+button{transition:background .15s,box-shadow .15s}
+button:focus-visible,canvas:focus-visible{outline:3px solid var(--a);outline-offset:3px}
+.primary,#submit{background:#00766c;color:white;border-color:transparent}
+.sunValue{display:flex;align-items:center;gap:12px;border-radius:12px;padding:10px 14px;background:var(--glow);color:var(--sun);font-weight:bold}
+.sunValue strong{font-size:22px;letter-spacing:0}.sunValue span{white-space:nowrap}
+.sunValue meter{flex:1;min-width:20px;accent-color:var(--sun);height:12px}
+.sunValue meter::-webkit-meter-bar{background:#e49a292e;border:0}
+.sunValue meter::-webkit-meter-optimum-value{background:linear-gradient(90deg,#e7a239,#f3c04d);border-radius:8px}
+#cards article{display:flex;flex-direction:column}
+#cards .metrics{flex:1;align-items:center}
+#cards .meta{margin-top:14px}
+#lightBox{border-top:1px solid var(--line);padding-top:18px;margin-top:12px}
+#lightBox b{color:var(--sun)}#lightBox canvas{cursor:crosshair;height:180px;touch-action:pan-y}
+#zoomLight{padding:5px 10px;font-size:12px;color:var(--sun);background:var(--glow);border:none}#lightInfo{font-variant-numeric:tabular-nums}#lightHint{font-size:12px;color:var(--muted);margin:4px 0 14px}
+#diff{border-top:1px solid var(--line);padding-top:12px}
+dialog{border-radius:20px;box-shadow:0 24px 80px #081a3040}
+dialog::backdrop{background:#0b1f2c80;backdrop-filter:blur(5px)}
+#form input{padding:12px}#submit{padding:11px}
+@media(max-width:520px){.bar{padding:14px 0}.bar,.intro{gap:12px}.tabs button{padding:6px 5px;font-size:13px}.sunValue{gap:8px}.row.meta{font-size:12px}.plot{margin-top:15px}#lightBox canvas{height:165px}}
 </style></head>
 <body><header><div class="bar"><div class="pair"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#1f716c"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="#91f5db" stroke-width="2.4" stroke-linejoin="round"/></svg>寝室环境监测</div><span id="mode"></span></div>
 <div class="actions"><button id="theme">深色模式</button><button id="settings" hidden>设备与阈值</button><button id="account">登录</button></div></div></header>
@@ -36,6 +62,10 @@ dialog{width:min(420px,94%);padding:24px}dialog::backdrop{background:#0b1f2c88}f
 <nav class="tabs" aria-label="时间范围"><button data-r="10m" aria-pressed="true">10 分钟</button><button data-r="1h">1 小时</button><button data-r="24h">24 小时</button><button data-r="7d">7 天</button></nav></div>
 <div class="grid"><div class="plot"><div class="row"><b>温度 · °C</b><small id="tempInfo"></small></div><canvas id="temp" aria-label="温度曲线"></canvas></div>
 <div class="plot"><div class="row"><b>相对湿度 · %</b><small id="rhInfo"></small></div><canvas id="rh" aria-label="湿度曲线"></canvas></div></div>
+<div class="plot" id="lightBox">
+<div class="row"><b>☀　相对光照 · ESP002</b><small id="lightInfo"></small><button id="zoomLight" aria-pressed="false">展开采样时段</button></div>
+<canvas id="light" tabindex="0" aria-label="ESP002 相对光照历史，左右键查看采样" aria-describedby="lightHint"></canvas>
+<div id="lightHint"></div></div>
 <div id="diff" class="soft"></div></section>
 <section id="discovery">
 <div class="row"><h2>设备发现 <small>UDP</small></h2><span class="chip" id="found"></span></div>
@@ -58,7 +88,7 @@ function dial(value,unit,title,max,color){
  (value==null?'':'<path d="M15 99A85 85 0 0 1 185 99" pathLength="100" stroke-dasharray="'+pos+' 100" stroke="'+color+'"/>')+
  '</g></svg><div><small>'+title+'</small><br><strong>'+(value==null?'—':value.toFixed(1))+'</strong><span class="unit">'+unit+'</span></div></div>';
 }
-const kinds={temp_low:'温度偏低',temp_high:'温度偏高',rh_low:'湿度偏低',rh_high:'湿度偏高',offline:'设备离线',error:'传感器故障'};
+const kinds={temp_low:'温度偏低',temp_high:'温度偏高',rh_low:'湿度偏低',rh_high:'湿度偏高',offline:'设备离线',error:'温湿度故障'};
 function discoveryPanel(devices){
  const count=devices.filter(d=>d.discovered).length;
  $('found').textContent=count+'/2 已发现';
@@ -95,13 +125,15 @@ function render(){
  $('banner').textContent=pending.length?'待恢复 · '+pending.map(([n,k])=>labels[n-1]+' '+kinds[k]).join('　/　'):'';
  $('cards').innerHTML=devices.map((d,i)=>{
  const ok=d.status==='ok'&&d.latest, [ts,t,h]=ok?d.latest:[null,null,null];
- const light=d.id==='ESP002' ? '<div class="row meta"><span>相对光照</span><strong>'+(ok && d.light!=null ? d.light+'%' : '—')+'</strong></div>' : '';
+ const lv=d.latest && data.now-d.latest[0]<=15 && ['ok','error'].includes(d.status) ? d.light : null;
+ const light=d.id==='ESP002' ? '<div class="sunValue"><span>☀　相对光照</span>'+
+ (lv==null?'<span style="flex:1"></span><span>暂无读数</span>':'<meter min="0" max="100" value="'+lv+'"></meter><strong>'+lv+'%</strong>')+'</div>' : '';
  const quality=!ok?({waiting:'等待采样',offline:'离线',error:'传感器故障'}[d.status]||'暂无数据'):
  [t<s.temp[0]?'偏冷':t>s.temp[1]?'偏热':'',h<s.rh[0]?'干燥':h>s.rh[1]?'潮湿':''].filter(Boolean).join(' · ')||'舒适';
  return '<article style="--c:'+colors[i]+'"><div class="row"><h2>'+dot(i)+'　<small>'+d.id+'</small></h2><span class="chip '+(quality==='舒适'?'':'warn')+'">'+(ok?'在线 · ':'')+quality+'</span></div><div class="metrics">'+dial(t,'°C','温度',50,colors[i])+dial(h,'%','相对湿度',100,colors[i])+'</div>'+light+'<div class="row meta"><span>今日均值 '+(d.today[0]==null?'—':d.today[0].toFixed(1)+' °C / '+d.today[1].toFixed(1)+'%')+'</span><span>'+(ts?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
  }).join('');
  const [a,b]=devices.map(d=>d.status==='ok'?d.latest:null);
- $('diff').textContent=(a&&b?'当前温差 '+Math.abs(a[1]-b[1]).toFixed(1)+' °C　湿度差 '+Math.abs(a[2]-b[2]).toFixed(1)+' 个百分点　':'')+'共 '+devices.reduce((n,d)=>n+d.summary[0],0)+' 条记录 · 横轴按已有数据展开';
+ $('diff').textContent=(a&&b?'当前温差 '+Math.abs(a[1]-b[1]).toFixed(1)+' °C　湿度差 '+Math.abs(a[2]-b[2]).toFixed(1)+' 个百分点　':'')+'共 '+devices.reduce((n,d)=>n+d.summary[0],0)+' 条记录 · 温湿度按已有数据展开';
  $('limits').textContent='当前阈值　'+s.temp.join(' – ')+' °C　/　'+s.rh.join(' – ')+'%';
  $('events').innerHTML=alarms.map(([n,k,ts,end,v,limit])=>{
  const u=k.startsWith('temp')?' °C':'%';
@@ -112,7 +144,7 @@ function render(){
 function plot(id,k){
  const c=$(id),ctx=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
  c.width=w*r;c.height=h*r;ctx.scale(r,r);ctx.font='12px system-ui';ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
- const ds=data.devices.filter(d=>d.summary[0]);
+ const ds=data.devices.filter(d=>d.points.length);
  if(!ds.length){ctx.fillText('所选时段暂无数据',40,h/2);$(id+'Info').textContent='';return}
  const oldest=Math.min(...ds.map(d=>d.points[0][0]));
  const span=Math.min(data.span,Math.max(60,data.now-oldest+3)),start=data.now-span;
@@ -133,7 +165,77 @@ function plot(id,k){
  if(end){ctx.beginPath();ctx.arc(x(end[0]),y(end[k]),4,0,Math.PI*2);ctx.fill()}
  });
 }
-function draw(){if(data){plot('temp',1);plot('rh',2)}}
+let lightCursor=null, zoomLight=false, lightAxis;
+$('zoomLight').onclick=()=>{
+ zoomLight=!zoomLight;
+ lightCursor=null;
+ drawLight();
+};
+function drawLight(){
+ const c=$('light'),ctx=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
+ const node=data.devices.find(v=>v.id==='ESP002'),pts=node?.lightPoints||[],stats=node?.lightStats;
+ const css=getComputedStyle(document.documentElement),color=k=>css.getPropertyValue('--'+k).trim();
+ c.width=w*r;c.height=h*r;ctx.scale(r,r);ctx.font='12px system-ui';
+ const info=$('lightInfo'),hint=$('lightHint');
+ const zoom=$('zoomLight');
+ zoom.hidden=pts.length<2;
+ zoom.textContent=zoomLight?'显示完整时段':'展开采样时段';
+ zoom.setAttribute('aria-pressed',String(zoomLight));
+ lightAxis=null;
+ info.textContent=stats?'最低 '+stats[0]+'%　平均 '+stats[1]+'%　最高 '+stats[2]+'%':'';
+ if(!pts.length){
+   ctx.fillStyle=color('muted');ctx.textAlign='center';ctx.fillText('此时段没有光照记录',w/2,h/2);
+   hint.textContent=data.span<86400?'可切换到 24 小时或 7 天查看早前记录。':'等待 ESP002 上传光照读数。';
+   return;
+ }
+ const focus=zoomLight && pts.length>1;
+ const start=focus?pts[0][0]:data.now-data.span;
+ const span=focus?Math.max(1,pts.at(-1)[0]-start):data.span;
+ lightAxis={start,span};
+ const base=h-30,gap=Math.max(17,2*(node.lightBucket || data.span/480));
+ const x=t=>44+(t-start)/span*(w-62),y=v=>base-v/100*(base-14);
+ for(let v=0;v<=100;v+=25){
+   ctx.fillStyle=color('line');ctx.fillRect(44,y(v),w-62,1);
+   ctx.textAlign='right';ctx.fillStyle=color('muted');ctx.fillText(v+'%',35,y(v)+4);
+ }
+ const ticks=w<320 && span>=86400?1:w<550?2:5;
+ for(let i=0;i<=ticks;i++){
+   const t=start+span*i/ticks;
+   ctx.textAlign=i===0?'left':i===ticks?'right':'center';
+   ctx.fillText(span<300?fmt(t).slice(6):fmt(t,span>=86400?2:1),x(t),h-6);
+ }
+ const gradient=ctx.createLinearGradient(0,10,0,base);
+ gradient.addColorStop(0,'rgba(244,168,43,.36)');gradient.addColorStop(1,'rgba(244,168,43,.03)');
+ ctx.lineWidth=2.4;ctx.lineJoin='round';ctx.strokeStyle=color('sun');
+ const dotAt=(p,r)=>{ctx.beginPath();ctx.fillStyle=color('sun');ctx.arc(x(p[0]),y(p[1]),r,0,Math.PI*2);ctx.fill()};
+ for(let i=0;i<pts.length;){
+   let a=pts[i++],b=a;ctx.beginPath();ctx.moveTo(x(a[0]),y(a[1]));
+   while(i<pts.length && pts[i][0]-b[0]<=gap){b=pts[i++];ctx.lineTo(x(b[0]),y(b[1]))}
+   if(a===b){dotAt(a,3);continue}
+   ctx.stroke();ctx.lineTo(x(b[0]),base);ctx.lineTo(x(a[0]),base);ctx.closePath();ctx.fillStyle=gradient;ctx.fill();
+ }
+ const chosen=lightCursor==null?pts.at(-1):pts.reduce((a,b)=>Math.abs(b[0]-lightCursor)<Math.abs(a[0]-lightCursor)?b:a);
+ if(lightCursor!=null){ctx.fillStyle=color('sun');ctx.fillRect(x(chosen[0]),14,1,base-14)}
+ dotAt(chosen,4);
+ hint.textContent=(lightCursor==null?'末段　':'选中　')+fmt(chosen[0])+'　'+chosen[1]+'%　·　'+((node.lightBucket||1)>6?'分段均值':'原始采样')+'，空白处无数据';
+}
+$('light').onpointermove=$('light').onpointerdown=e=>{
+ if(!data)return;
+ const rect=e.currentTarget.getBoundingClientRect();
+ if(!lightAxis)return;
+ lightCursor=lightAxis.start+lightAxis.span*(e.clientX-rect.left-44)/(rect.width-62);
+ drawLight();
+};
+$('light').onpointerleave=$('light').onblur=()=>{lightCursor=null;if(data)drawLight()};
+$('light').onkeydown=e=>{
+ const pts=data?.devices.find(v=>v.id==='ESP002')?.lightPoints;
+ if(!pts?.length || !['ArrowLeft','ArrowRight'].includes(e.key))return;
+ e.preventDefault();
+ const i=lightCursor==null?pts.length-1:pts.findIndex(p=>p[0]>=lightCursor);
+ lightCursor=pts[Math.max(0,Math.min(pts.length-1,(i<0?pts.length-1:i)+(e.key==='ArrowLeft'?-1:1)))][0];
+ drawLight();
+};
+function draw(){if(data){plot('temp',1);plot('rh',2);drawLight()}}
 const keyName='key-'+mode, auth=()=>sessionStorage[keyName]?{Authorization:'Bearer '+sessionStorage[keyName]}:{};
 function openForm(settings){
  edit=settings;$('error').textContent='';$('title').textContent=edit?'设备与阈值':'访问码登录';
@@ -147,7 +249,10 @@ function openForm(settings){
 }
 $('close').onclick=()=>$('modal').close();
 $('settings').onclick=()=>openForm(true);
-$('account').onclick=()=>{if(sessionStorage[keyName]){delete sessionStorage[keyName];$('content').hidden=true;$('settings').hidden=true;$('account').textContent='登录';data=null;refresh()}else openForm(false)};
+$('account').onclick=()=>{if(sessionStorage[keyName]){
+ if(remote)fetch('/api/logout',{method:'POST',headers:auth()}).catch(()=>{});
+ if(request)request.abort();
+ delete sessionStorage[keyName];$('content').hidden=true;$('settings').hidden=true;$('account').textContent='登录';data=null;refresh()}else openForm(false)};
 $('form').onsubmit=async e=>{
  e.preventDefault();const f=new FormData(e.target);$('submit').disabled=true;
  try{
@@ -194,6 +299,6 @@ $('export').onclick=async()=>{
 $('alarms').onclick=()=>{if(data)$('log').scrollIntoView({behavior:'smooth'});else openForm(false)};
 function theme(dark){document.documentElement.classList.toggle('dark',dark);$('theme').textContent=dark?'浅色模式':'深色模式';localStorage.theme=dark?'dark':'light';render()}
 theme(localStorage.theme==='dark');$('theme').onclick=()=>theme(localStorage.theme!=='dark');
-document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{range=b.dataset.r;document.querySelectorAll('[data-r]').forEach(v=>v.setAttribute('aria-pressed',v===b));refresh()});
+document.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{zoomLight=false;lightCursor=null;range=b.dataset.r;document.querySelectorAll('[data-r]').forEach(v=>v.setAttribute('aria-pressed',v===b));refresh()});
 window.onresize=draw;refresh();setInterval(refresh,5000);
 </script></body></html>

@@ -66,7 +66,7 @@ static void drop(Client *c, const char *why) {
 static bool handle(Client *c, const uint8_t *p, int n) {
     int type=p[3], id=u16(p+4);
     if (!c->id) {
-        if (type!=REG || !id || n || lookup(id)) return false;
+        if (type!=REG || !id || id>3 || n || lookup(id)) return false;
         c->id=id;
         record(id,"waiting",0,0,-1);
         printf("ONLINE ESP%03d\n",id);
@@ -84,14 +84,15 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         if (id==3 || (n!=4 && !(id==2 && n==5 && p[12]<=100)) || u16(p+10)>1000) return false;
         c->temp=(int16_t)u16(p+8);
         c->rh=u16(p+10);
+        if (c->temp < -500 || c->temp > 1000) return false;
         c->sample=true;
         record(id,"ok",c->temp,c->rh,n==5 ? p[12] : -1);
         printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
         break;
     case SENSOR_ERROR:
-        if (id==3 || n) return false;
+        if (id==3 || (n && !(id==2 && n==1 && p[8]<=100))) return false;
         c->sample=false;
-        record(id,"error",0,0,-1);
+        record(id,"error",0,0,n ? p[8] : -1);
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
     case ACK:

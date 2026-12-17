@@ -61,7 +61,7 @@ def evaluate(db, now):
         if state == 'ok':
             sample = db.execute('SELECT temp/10.,rh/10. FROM readings WHERE node=? '
                                 'ORDER BY ts DESC,rowid DESC LIMIT 1', (node,)).fetchone()
-            if not sample:
+            if not sample or None in sample:
                 continue
             for key, val in zip(('temp', 'rh'), sample):
                 lo, hi = settings[key]

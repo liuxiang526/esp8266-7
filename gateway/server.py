@@ -1,5 +1,7 @@
 """Run the live C gateway and its read-only dashboard inside WSL."""
 import os
+import base64
+import hashlib
 import sync
 import csv
 import monitor
@@ -39,24 +41,40 @@ def snapshot(db, now, span):
             light = db.execute('SELECT light FROM readings WHERE node=2 AND ts=? '
                                'ORDER BY rowid DESC LIMIT 1', (latest[0],)).fetchone()[0]
         params = (node, now-span, now)
+        bucket=max(1, span//480)
+        light_points=[]
+        light_stats=None
+        light_bucket=bucket
+        if node==2 and has_light:
+            where=' FROM readings WHERE node=? AND ts BETWEEN ? AND ? AND light IS NOT NULL'
+            stats=db.execute('SELECT min(light),round(avg(light),1),max(light),min(ts),max(ts)' +
+                             where,params).fetchone()
+            if stats[0] is not None:
+                light_stats=stats[:3]
+                light_bucket=max(1,(stats[4]-stats[3]+479)//480)
+                light_points=db.execute('SELECT max(ts),round(avg(light),1)' + where +
+                                        ' GROUP BY ts/? ORDER BY max(ts)',
+                                        (*params,light_bucket)).fetchall()
         summary = db.execute('SELECT count(*),min(temp)/10.,max(temp)/10.,min(rh)/10.,max(rh)/10. '
                              'FROM readings WHERE node=? AND ts BETWEEN ? AND ?', params).fetchone()
         points = db.execute('SELECT max(ts),round(avg(temp)/10.,2),round(avg(rh)/10.,2) '
                             'FROM readings WHERE node=? AND ts BETWEEN ? AND ? '
-                            'GROUP BY ts/? ORDER BY max(ts)', (*params, max(1, span//480))).fetchall()
+                            'AND temp IS NOT NULL GROUP BY ts/? ORDER BY max(ts)', (*params,bucket)).fetchall()
         result.append(dict(id=f'ESP{node:03}', status=status, latest=latest, light=light,
-                           summary=summary, points=points))
+                           summary=summary, points=points,
+                           lightPoints=light_points, lightStats=light_stats, lightBucket=light_bucket))
     return dict(now=now, span=span, devices=result)
 
 
 def export(db, now, span):
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(['时间 (UTC+8)', '设备', '温度 (°C)', '相对湿度 (%)'])
-    for ts, n, t, h in db.execute('SELECT ts,node,temp,rh FROM readings WHERE ts BETWEEN ? AND ? '
+    writer.writerow(['时间 (UTC+8)', '设备', '温度 (°C)', '相对湿度 (%)', '相对光照 (%)'])
+    light='light' if any(c[1]=='light' for c in db.execute('PRAGMA table_info(readings)')) else 'NULL'
+    for ts, n, t, h, l in db.execute(f'SELECT ts,node,temp,rh,{light} FROM readings WHERE ts BETWEEN ? AND ? '
                                   'ORDER BY ts,node', (now-span, now)):
         writer.writerow([datetime.fromtimestamp(ts, ZONE).strftime('%Y-%m-%d %H:%M:%S'),
-                         f'ESP{n:03}', t/10, h/10])
+                         f'ESP{n:03}', None if t is None else t/10, None if h is None else h/10, l])
     return buf.getvalue().encode('utf-8-sig')
 
 
@@ -77,7 +95,33 @@ def add_discovery(data):
         device['paused'] = bool(simulation and simulation.sensors[n].paused)
 
 
+class Sessions:
+    """Independent eight-hour sessions for cloud logins."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.tokens = {}
+
+    def issue(self, role):
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = {k:v for k,v in self.tokens.items() if v[1] > now}
+            if len(self.tokens) >= 512:
+                self.tokens.pop(next(iter(self.tokens)))
+            token = secrets.token_urlsafe(32)
+            self.tokens[token] = (role, now + 8*3600)
+            return token
+
+    def lookup(self, token, revoke=False):
+        with self.lock:
+            role, expires = self.tokens.get(token, (None, 0))
+            expired = expires <= time.monotonic()
+            if revoke or expired:
+                self.tokens.pop(token, None)
+            return None if expired else role
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10
     def log_message(self, *args):
         pass
 
@@ -85,6 +129,8 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get('Authorization', '')
         if self.headers.get('Host') not in self.server.hosts:
             return None
+        if RECEIVER:
+            return self.server.sessions.lookup(key[7:]) if key.startswith('Bearer ') else None
         for role, token in self.server.keys.items():
             if secrets.compare_digest(key.encode(), ('Bearer '+token).encode()):
                 return role
@@ -107,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error(400)
                 for role, code in self.server.codes.items():
                     if secrets.compare_digest(code.encode(),body['code'].encode()):
-                        return self.reply(json.dumps({'token':self.server.keys[role]}).encode(),
+                        return self.reply(json.dumps({'token':self.server.sessions.issue(role)}).encode(),
                                           'application/json')
                 return self.send_error(401)
             with closing(sqlite3.connect(DB)) as db:
@@ -119,6 +165,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(503)
 
     def do_POST(self):
+        if RECEIVER and self.headers.get('Host') not in self.server.hosts:
+            return self.send_error(403)
+        if RECEIVER and self.path == '/api/logout':
+            if self.role() is None:
+                return self.send_error(401)
+            self.server.sessions.lookup(self.headers['Authorization'][7:], revoke=True)
+            return self.reply(b'{}','application/json')
         if RECEIVER and self.path in ('/api/login','/api/upload'):
             return self.cloud_post()
         if self.role() != 'admin':
@@ -187,6 +240,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        script_policy = "'none'"
+        if kind.startswith("text/html"):
+            inline = data.partition(b'<script>')[2].partition(b'</script>')[0].replace(b'\r\n',b'\n')
+            digest = base64.b64encode(hashlib.sha256(inline).digest()).decode('ascii')
+            script_policy = f"'sha256-{digest}'"
+        self.send_header('Content-Security-Policy',
+                         f"default-src 'self'; script-src {script_policy}; "
+                         "style-src 'self' 'unsafe-inline'; object-src 'none'; "
+                         "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if period:
             self.send_header('Content-Disposition', f'attachment; filename="{MODE}-{period}.csv"')
         self.end_headers()
@@ -211,9 +275,8 @@ def main():
         with closing(sqlite3.connect(DB)) as db:
             sync.init(db)
             monitor.init(db)
-        keys={role:secrets.token_hex(24) for role in ('admin','viewer')}
         with ThreadingHTTPServer(('127.0.0.1',18091),Handler) as http:
-            http.keys=keys
+            http.sessions=Sessions()
             http.codes=cfg['codes']
             http.upload_key=cfg['upload']
             http.hosts=['127.0.0.1:18091']

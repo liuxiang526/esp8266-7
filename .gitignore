@@ -66,3 +66,13 @@ src/secrets.h
 *.bin
 AGENTS.md
 src/wifi_local.h
+
+# Runtime data and local credentials
+*.sqlite3*
+*.keys
+*.pem
+*.key
+upstream.json
+receiver.json
+sent.row
+*.log

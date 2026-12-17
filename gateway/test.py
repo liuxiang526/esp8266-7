@@ -156,6 +156,20 @@ class Gateway(unittest.TestCase):
         sock.sendall(frame(DATA, 1, struct.pack('!hH', 232, 510)))
         self.expect('DATA ESP001 23.2 C 51.0 %')
 
+    def test_dht_error_with_light(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'light.db'
+            self.start(database=path)
+            sock=self.connect()
+            sock.sendall(frame(REG,2)+frame(6,2,bytes([42])))
+            self.expect('SENSOR_ERROR ESP002 check D2, VCC, GND')
+            with sqlite3.connect(path) as db:
+                now=int(time.time())
+                d=snapshot(db,now,600)['devices'][1]
+                self.assertEqual(d['light'],42)
+                self.assertEqual(d['points'],[])
+                self.assertIn(b'ESP002,,,42',export(db,now,600))
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'test.db'

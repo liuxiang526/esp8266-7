@@ -42,7 +42,12 @@ bool sendFrame(uint8_t type, const uint8_t *payload=nullptr, uint8_t len=0) {
 void report(float t, float h, uint8_t light=0) {
     if (!linked || id==3) return;
     if (isnan(t) || isnan(h)) {
-        sendFrame(6);
+        if (id==2) {
+            if (millis()-lastData>=5000 && sendFrame(6,&light,1)) {
+                lastData=millis();
+                Serial.printf("TX ESP002 light=%u%% DHT unavailable\n",unsigned(light));
+            }
+        } else sendFrame(6);
         return;
     }
     if (millis()-lastData<5000) return;
