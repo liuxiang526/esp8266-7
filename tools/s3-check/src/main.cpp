@@ -5,6 +5,26 @@
 // Enter a local SSID over USB serial. No credentials or SSID saved to flash.
 String target;
 
+// Inspect the advertised portal locally. Never log its session query or
+// treat an unauthenticated redirect as permission to send credentials.
+static void reportPortal(String response) {
+    response.toLowerCase();
+    response.replace("\\/","/");
+    int path=response.indexOf("/eportal/");
+    if (path<0) {
+        Serial.println("Portal: unknown entry; login disabled");
+        return;
+    }
+    int start=response.lastIndexOf("http",path);
+    if (start>=0 && response.startsWith("http://",start)) {
+        Serial.println("Portal: HTTP entry; login blocked");
+    } else if (start>=0 && response.startsWith("https://",start)) {
+        Serial.println("Portal: HTTPS entry; identity not verified; login disabled");
+    } else {
+        Serial.println("Portal: unknown scheme; login disabled");
+    }
+}
+
 void setup() {
     Serial.begin(115200);
     WiFi.persistent(false);
@@ -71,6 +91,9 @@ void loop() {
         }
         bool expected=body.indexOf("Microsoft Connect Test")>=0;
         body.toLowerCase();
+        if (code>=300 && code<400) reportPortal(http.getLocation());
+        else if (body.indexOf("eportal")>=0 || body.indexOf("wlanuserip")>=0)
+            reportPortal(body);
         Serial.printf("HTML=%d portal_marker=%d\n",body.indexOf("<html")>=0,
                       body.indexOf("eportal")>=0 || body.indexOf("wlanuserip")>=0);
         Serial.printf("HTTP=%d result=%s\n",code,expected?"expected response":
