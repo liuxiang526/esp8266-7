@@ -3,20 +3,21 @@
 
 // ULN2003APG IN1..4. Motor is locked out until its current is verified.
 namespace outputs {
-constexpr uint8_t lamp=D5, fan=D6, night=D7, alarm=D1;
+constexpr uint8_t lamp=D5, spare=D6, night=D7, fan=D1, alarm=D2;
 uint32_t lastCommand;
 bool active=false, blink=false;
 uint8_t level=0;
 void off() {
     analogWrite(lamp,0);
     analogWrite(night,0);
+    digitalWrite(spare,LOW);
     digitalWrite(alarm,LOW);
     digitalWrite(fan,LOW);
     level=0;
     active=blink=false;
 }
 void begin() {
-    for (auto pin : {fan,lamp,night,alarm}) {
+    for (auto pin : {fan,spare,lamp,night,alarm}) {
         digitalWrite(pin,LOW);
         pinMode(pin,OUTPUT);
     }
@@ -28,10 +29,11 @@ void set(uint8_t value,bool dimNight) {
     blink=value & 128;
     analogWrite(lamp,level*10);
     analogWrite(night,dimNight ? 150 : 0);
+    digitalWrite(fan,LOW);
     digitalWrite(alarm,blink ? HIGH : LOW);
     lastCommand=millis();
     active=true;
-    Serial.printf("ESP003 A=%u%% B=locked C=%u%% D=%s\n",unsigned(level),
+    Serial.printf("ESP003 A=%u%% B=off C=%u%% IN4=locked alarm=%s\n",unsigned(level),
                   dimNight ? 15u : 0u,blink?"blink":"off");
 }
 // Local bench test only. Sample pin levels, never energize the motor.
@@ -50,7 +52,7 @@ void bench() {
             delayMicroseconds(37);
             if (samples%128==0) yield();
         }
-        Serial.printf("TEST GPIO%u high=%u%% D6_high_samples=%u\n",
+        Serial.printf("TEST GPIO%u high=%u%% D1_high_samples=%u\n",
                       unsigned(pin),highs*100/samples,motorHigh);
         delay(400);
         off();
