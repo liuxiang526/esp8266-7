@@ -1,13 +1,22 @@
 #pragma once
 #include <Arduino.h>
 
-// ULN2003APG IN1..4. Motor is locked out until its current is verified.
+#include "motor_gate.h"
 namespace outputs {
 constexpr uint8_t lamp=D5, spare=D6, night=D7, fan=D1, alarm=D2;
+MotorGate motor;
+void updateMotor(bool linked) {
+    bool run=motor.tick(millis(),linked,digitalRead(D3)==LOW);
+    digitalWrite(fan,run?HIGH:LOW);
+}
+uint8_t motorState() {
+    return !motor.armed ? 0 : digitalRead(fan)==HIGH ? 2 : 1;
+}
 uint32_t lastCommand;
 bool active=false, blink=false;
 uint8_t level=0;
 void off() {
+    motor.revoke(millis());
     analogWrite(lamp,0);
     analogWrite(night,0);
     digitalWrite(spare,LOW);
@@ -17,6 +26,7 @@ void off() {
     active=blink=false;
 }
 void begin() {
+    pinMode(D3,INPUT_PULLUP);
     for (auto pin : {fan,spare,lamp,night,alarm}) {
         digitalWrite(pin,LOW);
         pinMode(pin,OUTPUT);
@@ -29,12 +39,11 @@ void set(uint8_t value,bool dimNight) {
     blink=value & 128;
     analogWrite(lamp,level*10);
     analogWrite(night,dimNight ? 150 : 0);
-    digitalWrite(fan,LOW);
     digitalWrite(alarm,blink ? HIGH : LOW);
     lastCommand=millis();
     active=true;
-    Serial.printf("ESP003 A=%u%% B=off C=%u%% IN4=locked alarm=%s\n",unsigned(level),
-                  dimNight ? 15u : 0u,blink?"blink":"off");
+    Serial.printf("ESP003 A=%u%% B=off C=%u%% IN4=%u alarm=%s\n",unsigned(level),
+                  dimNight ? 15u : 0u,unsigned(motorState()),blink?"blink":"off");
 }
 // Local bench test only. Sample pin levels, never energize the motor.
 void bench() {
@@ -60,6 +69,7 @@ void bench() {
     Serial.println("TEST complete; waiting for gateway");
 }
 void tick(bool online) {
+    updateMotor(online);
     if (Serial.available() && Serial.read()=='T') bench();
     if (active && (!online || millis()-lastCommand>=15000u)) {
         off();

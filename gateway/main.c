@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "storage.h"
 
-enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT, MOTOR, MOTOR_ACK };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -21,7 +21,7 @@ typedef struct {
     uint8_t buf[1024];
     bool sample;
     int temp, rh, led, light;
-    bool lighting, daylight, fan_request, fan_init;
+    bool motor_capable, lighting, daylight, fan_request, fan_init;
     time_t sampled, sent;
     int target;
 } Client;
@@ -102,9 +102,14 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         record(id,"error",0,0,n ? p[8] : -1);
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
+    case MOTOR_ACK:
+        if (id!=3 || !c->motor_capable || n!=1 || p[8]>2) return false;
+        printf("IN4 ESP003 %s\n",p[8]==2?"ON":p[8]?"ARMED_OFF":"LOCKED");
+        break;
     case LIGHT_ACK:
         if (id!=3) return false;
-        if (n==1 && p[8]==0 && !c->lighting) {
+        if (n==1 && p[8]<=1 && !c->lighting) {
+            c->motor_capable=p[8]==1;
             c->lighting=true;
             c->target=-1;
             break;
@@ -171,7 +176,7 @@ static void command(const char *s) {
         drop(c,"control write failed");
     else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
 }
-// Tenths of a degree. Test output only: CONTROL is the onboard LED, never IN4.
+// Tenths of a degree. CONTROL drives only the onboard LED. MOTOR requires a physical enable.
 enum { FAN_ON_TENTHS=150, FAN_OFF_TENTHS=130 };
 static bool fan_demand(bool previous, int temp, bool valid) {
     if (!valid) return false;
@@ -201,10 +206,19 @@ static void fan_tick(void) {
     }
     bool fresh=room && room->sample && now()-room->sampled<TIMEOUT;
     bool demand=fan_demand(out->fan_request,fresh?room->temp:0,fresh);
+    if (out->motor_capable && db) {
+        // The bench path above never issues motor frames. 2 revokes permission.
+        uint8_t msg[]={0xaa,0x55,1,MOTOR,0,3,0,1,fresh?demand:2,0};
+        msg[9]=check(msg,9);
+        if (send(out->fd,msg,sizeof(msg),MSG_NOSIGNAL)!=sizeof(msg)) {
+            drop(out,"motor write failed");
+            return;
+        }
+    }
     if (!out->fan_init || demand!=out->fan_request || out->led!=(int)demand) {
         out->fan_request=demand;
         out->fan_init=true;
-        printf("FAN PREVIEW ESP001 valid=%d demand=%d IN4=locked\n",fresh,demand);
+        printf("FAN PREVIEW ESP001 valid=%d demand=%d\n",fresh,demand);
         command(demand?"on":"off");
     }
 }

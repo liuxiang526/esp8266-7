@@ -133,7 +133,7 @@ void tick(RoomClock &clock) {
         lastData=now-5000;
         Serial.printf("TCP ESP%03u connected\n",unsigned(id));
         if (id==3) {
-            const uint8_t ready=0;
+            const uint8_t ready=1;
             if (!sendFrame(10,&ready,1)) return;
         }
     }
@@ -165,6 +165,13 @@ void tick(RoomClock &clock) {
         uint8_t sum=0;
         for (auto b:command) sum^=b;
         bool valid=id==3 && !memcmp(command,prefix,8) && !sum;
+        if (valid && command[3]==12 && command[8]<=2) {
+            outputs::motor.receive(millis(),command[8]);
+            outputs::updateMotor(true);
+            uint8_t status=outputs::motorState();
+            if (!sendFrame(13,&status,1)) return;
+            continue;
+        }
         if (valid && (command[3]==9 || command[3]==11) && (command[8]&127)<=100) {
             bool night=command[3]==11;
             outputs::set(command[8],night);
