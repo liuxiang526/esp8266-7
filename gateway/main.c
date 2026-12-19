@@ -21,7 +21,7 @@ typedef struct {
     uint8_t buf[1024];
     bool sample;
     int temp, rh, led, light;
-    bool lighting;
+    bool lighting, daylight;
     time_t sampled, sent;
     int target;
 } Client;
@@ -188,7 +188,10 @@ static void lighting_tick(void) {
     if (!out || !out->lighting || (out->sent && t-out->sent<2)) return;
     bool fresh=sensor && sensor->sampled && t-sensor->sampled<TIMEOUT && sensor->light>=0;
     bool fault=!fresh || !sensor->sample || !room || !room->sample || t-room->sampled>=TIMEOUT || local_alarm();
-    int desired=fresh ? 100-sensor->light : 0;
+    // Hysteresis keeps the lamp off while bright readings fluctuate.
+    if (!fresh || sensor->light<=80) out->daylight=false;
+    else if (sensor->light>=85) out->daylight=true;
+    int desired=fresh && !out->daylight ? 100-sensor->light : 0;
     if (!fresh || out->target<0) out->target=desired;
     int delta=desired-out->target;
     if (abs(delta)>2 || desired==0 || desired==100)

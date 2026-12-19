@@ -122,6 +122,21 @@ class Gateway(unittest.TestCase):
             outdoor.close()
             self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
 
+    def test_daylight_hysteresis(self):
+        self.start()
+        sensor, output = self.connect(), self.connect()
+        sensor.sendall(frame(REG,2)+frame(6,2,bytes([88])))
+        self.expect('SENSOR_ERROR ESP002 check D2, VCC, GND')
+        output.settimeout(4)
+        output.sendall(frame(REG,3)+frame(10,3,bytes([0])))
+        with output.makefile('rb') as stream:
+            # Missing DHT data keeps the alarm flag set independently.
+            self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
+            for light, target in [(82,0),(80,20),(82,20),(85,0)]:
+                sensor.sendall(frame(HEART,2)+frame(6,2,bytes([light])))
+                output.sendall(frame(HEART,3))
+                self.assertEqual(stream.read(10),frame(9,3,bytes([128|target])))
+
     def test_clock(self):
         self.start()
         sock = self.connect()
