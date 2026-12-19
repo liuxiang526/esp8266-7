@@ -3,6 +3,7 @@
 #include <WiFiUdp.h>
 #include "wifi_local.h"
 #include "room_clock.h"
+#include "outputs.h"
 
 namespace uplink {
 constexpr uint8_t id = NODE_ID;
@@ -16,6 +17,7 @@ uint8_t command[id==1?13:10], used=0;
 
 void begin() {
     if (id==3) {
+        outputs::begin();
         digitalWrite(LED_BUILTIN,HIGH);
         pinMode(LED_BUILTIN,OUTPUT);
     }
@@ -97,6 +99,7 @@ void discover(uint32_t now) {
 
 void tick(RoomClock &clock) {
     uint32_t now=millis();
+    if (id==3) outputs::tick(linked && WiFi.isConnected() && client.connected());
     if (!WiFi.isConnected()) {
         if (listening) udp.stop();
         listening=discovered=false;
@@ -129,7 +132,10 @@ void tick(RoomClock &clock) {
         lastBeat=now;
         lastData=now-5000;
         Serial.printf("TCP ESP%03u connected\n",unsigned(id));
-        if (id==3) ack();
+        if (id==3) {
+            const uint8_t ready=0;
+            if (!sendFrame(10,&ready,1)) return;
+        }
     }
     if (id==1 && now-lastSyncRequest>=60000u) {
         if (!sendFrame(7)) return;
@@ -155,10 +161,18 @@ void tick(RoomClock &clock) {
             Serial.printf("PC time %02u:%02u:%02u UTC+8\n",sec/3600,sec/60%60,sec%60);
             continue;
         }
-        const uint8_t prefix[]={0xaa,0x55,1,4,0,3,0,1};
+        const uint8_t prefix[]={0xaa,0x55,1,command[3],0,3,0,1};
         uint8_t sum=0;
         for (auto b:command) sum^=b;
-        if (id!=3 || memcmp(command,prefix,8) || command[8]>1 || sum) {
+        bool valid=id==3 && !memcmp(command,prefix,8) && !sum;
+        if (valid && (command[3]==9 || command[3]==11) && (command[8]&127)<=100) {
+            bool night=command[3]==11;
+            outputs::set(command[8],night);
+            uint8_t status[]={outputs::level,uint8_t(night),uint8_t(outputs::blink)};
+            if (!sendFrame(10,status,3)) return;
+            continue;
+        }
+        if (!valid || command[3]!=4 || command[8]>1) {
             client.abort();
             linked=false;
             return;

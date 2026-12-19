@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "storage.h"
 
-enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -20,7 +20,10 @@ typedef struct {
     size_t used;
     uint8_t buf[1024];
     bool sample;
-    int temp, rh, led;
+    int temp, rh, led, light;
+    bool lighting;
+    time_t sampled, sent;
+    int target;
 } Client;
 static Client clients[LIMIT];
 static int ep;
@@ -85,15 +88,29 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         c->temp=(int16_t)u16(p+8);
         c->rh=u16(p+10);
         if (c->temp < -500 || c->temp > 1000) return false;
+        c->light=n==5 ? p[12] : -1;
+        c->sampled=now();
         c->sample=true;
         record(id,"ok",c->temp,c->rh,n==5 ? p[12] : -1);
         printf("DATA ESP%03d %.1f C %.1f %%\n",id,c->temp/10.,c->rh/10.);
         break;
     case SENSOR_ERROR:
         if (id==3 || (n && !(id==2 && n==1 && p[8]<=100))) return false;
+        c->light=n ? p[8] : -1;
+        c->sampled=now();
         c->sample=false;
         record(id,"error",0,0,n ? p[8] : -1);
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
+        break;
+    case LIGHT_ACK:
+        if (id!=3) return false;
+        if (n==1 && p[8]==0 && !c->lighting) {
+            c->lighting=true;
+            c->target=-1;
+            break;
+        }
+        if (!c->lighting || n!=3 || p[8]>100 || p[9]>1 || p[10]>1) return false;
+        printf("ACK ESP003 A=%u C=%u D=%u\n",p[8],p[9],p[10]);
         break;
     case ACK:
         if (id!=3 || n!=1 || p[8]>1) return false;
@@ -154,6 +171,38 @@ static void command(const char *s) {
         drop(c,"control write failed");
     else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
 }
+// Use the same alarm state as the WSL dashboard, without duplicating thresholds.
+static bool local_alarm(void) {
+    if (!db) return false;
+    sqlite3_stmt *stmt=NULL;
+    const char *sql="SELECT 1 FROM alarms WHERE ended IS NULL LIMIT 1";
+    if (sqlite3_prepare_v2(db,sql,-1,&stmt,NULL)!=SQLITE_OK) return false;
+    bool active=sqlite3_step(stmt)==SQLITE_ROW;
+    sqlite3_finalize(stmt);
+    return active;
+}
+// Send a fresh target every two seconds, even when brightness is unchanged.
+static void lighting_tick(void) {
+    Client *out=lookup(3), *sensor=lookup(2), *room=lookup(1);
+    time_t t=now();
+    if (!out || !out->lighting || (out->sent && t-out->sent<2)) return;
+    bool fresh=sensor && sensor->sampled && t-sensor->sampled<TIMEOUT && sensor->light>=0;
+    bool fault=!fresh || !sensor->sample || !room || !room->sample || t-room->sampled>=TIMEOUT || local_alarm();
+    int desired=fresh ? 100-sensor->light : 0;
+    if (!fresh || out->target<0) out->target=desired;
+    int delta=desired-out->target;
+    if (abs(delta)>2 || desired==0 || desired==100)
+        out->target+=delta>20 ? 20 : delta< -20 ? -20 : delta;
+    int hour=(time(NULL)/3600+8)%24;
+    bool night=fresh && sensor->light<15 && (hour>=22 || hour<6);
+    uint8_t msg[]={0xaa,0x55,1,night?NIGHT:LIGHT,0,3,0,1,out->target|(fault?128:0),0};
+    msg[9]=check(msg,9);
+    if (send(out->fd,msg,sizeof(msg),MSG_NOSIGNAL)!=sizeof(msg)) {
+        drop(out,"lighting write failed");
+        return;
+    }
+    out->sent=t;
+}
 static void console(void) {
     static char line[64];
     static size_t used;
@@ -209,6 +258,7 @@ int main(int argc, char **argv) {
                 for (int j=0;j<LIMIT;j++)
                     if (clients[j].fd>=0 && now()-clients[j].seen>=TIMEOUT)
                         drop(&clients[j],"heartbeat timeout");
+                lighting_tick();
             }
         }
         // Do not recycle a slot until all events in the batch have been handled.

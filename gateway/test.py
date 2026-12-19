@@ -104,6 +104,24 @@ class Gateway(unittest.TestCase):
             if not iteration:
                 self.start(self.port)
 
+    def test_automatic_lighting(self):
+        self.start()
+        room, outdoor, output = self.connect(), self.connect(), self.connect()
+        room.sendall(frame(REG,1)+frame(DATA,1,struct.pack('!hH',200,500)))
+        outdoor.sendall(frame(REG,2)+frame(DATA,2,struct.pack('!hHB',200,500,60)))
+        self.expect('DATA ESP001 20.0 C 50.0 %')
+        self.expect('DATA ESP002 20.0 C 50.0 %')
+        output.settimeout(4)
+        output.sendall(frame(REG,3)+frame(10,3,bytes([0])))
+        with output.makefile('rb') as stream:
+            self.assertEqual(stream.read(10),frame(9,3,bytes([40])))
+            output.sendall(frame(10,3,bytes([40,0,0])))
+            self.expect('ACK ESP003 A=40 C=0 D=0')
+            outdoor.sendall(frame(6,2,bytes([25])))
+            self.assertEqual(stream.read(10),frame(9,3,bytes([60|128])))
+            outdoor.close()
+            self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
+
     def test_clock(self):
         self.start()
         sock = self.connect()
