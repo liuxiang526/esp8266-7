@@ -122,6 +122,27 @@ class Gateway(unittest.TestCase):
             outdoor.close()
             self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
 
+    def test_fan_preview(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.start(database=Path(tmp)/'preview.db')
+            room, output = self.connect(), self.connect()
+            room.sendall(frame(REG,1))
+            output.sendall(frame(REG,3)+frame(10,3,bytes([0])))
+            output.settimeout(4)
+            with output.makefile('rb') as stream:
+                def check(temp, expected):
+                    room.sendall(frame(HEART,1)+(frame(6,1) if temp is None else
+                                 frame(DATA,1,struct.pack('!hH',temp,450))))
+                    # No ACK until the next sample, so the gateway retries.
+                    while True:
+                        msg=stream.read(10)
+                        self.assertEqual(len(msg),10)
+                        if msg[3]==4:
+                            self.assertEqual(msg,frame(4,3,bytes([expected])))
+                            return
+                for t,want in [(270,0),(280,1),(270,1),(260,0),(300,1),(None,0)]:
+                    check(t,want)
+
     def test_daylight_hysteresis(self):
         self.start()
         sensor, output = self.connect(), self.connect()

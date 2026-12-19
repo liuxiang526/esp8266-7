@@ -21,7 +21,7 @@ typedef struct {
     uint8_t buf[1024];
     bool sample;
     int temp, rh, led, light;
-    bool lighting, daylight;
+    bool lighting, daylight, fan_request, fan_init;
     time_t sampled, sent;
     int target;
 } Client;
@@ -171,6 +171,42 @@ static void command(const char *s) {
         drop(c,"control write failed");
     else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
 }
+// Tenths of a degree. Test output only: CONTROL is the onboard LED, never IN4.
+static bool fan_demand(bool previous, int temp, bool valid) {
+    if (!valid) return false;
+    if (temp>=280) return true;
+    if (temp<=260) return false;
+    return previous;
+}
+
+static bool bench_pending;
+static void fan_tick(void) {
+    Client *out=lookup(3), *room=lookup(1);
+    if (!out || !out->lighting || (!db && !bench_pending)) return;
+    if (bench_pending) {
+        // Explicit single-shot commissioning sequence, never stored in readings.
+        static const int steps[]={250,280,270,260};
+        static unsigned index;
+        if (index<sizeof(steps)/sizeof(*steps)) {
+            int value=steps[index++];
+            out->fan_request=fan_demand(out->fan_request,value,true);
+            printf("BENCH LED ONLY %.1f C demand=%d\n",value/10.,out->fan_request);
+            command(out->fan_request?"on":"off");
+            return;
+        }
+        bench_pending=false;
+        out->fan_request=false;
+        out->fan_init=false;
+    }
+    bool fresh=room && room->sample && now()-room->sampled<TIMEOUT;
+    bool demand=fan_demand(out->fan_request,fresh?room->temp:0,fresh);
+    if (!out->fan_init || demand!=out->fan_request || out->led!=(int)demand) {
+        out->fan_request=demand;
+        out->fan_init=true;
+        printf("FAN PREVIEW ESP001 valid=%d demand=%d IN4=locked\n",fresh,demand);
+        command(demand?"on":"off");
+    }
+}
 // Use the same alarm state as the WSL dashboard, without duplicating thresholds.
 static bool local_alarm(void) {
     if (!db) return false;
@@ -221,6 +257,8 @@ static void console(void) {
 }
 int main(int argc, char **argv) {
     setbuf(stdout,NULL);
+    const char *bench=getenv("ESP_LED_BENCH");
+    bench_pending=bench && !strcmp(bench,"1");
     const char *addr=argc>1?argv[1]:"127.0.0.1";
     char *end;
     long port=strtol(argc>2?argv[2]:"8000",&end,10);
@@ -262,6 +300,7 @@ int main(int argc, char **argv) {
                     if (clients[j].fd>=0 && now()-clients[j].seen>=TIMEOUT)
                         drop(&clients[j],"heartbeat timeout");
                 lighting_tick();
+                fan_tick();
             }
         }
         // Do not recycle a slot until all events in the batch have been handled.
