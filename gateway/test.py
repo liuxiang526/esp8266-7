@@ -140,7 +140,7 @@ class Gateway(unittest.TestCase):
                         if msg[3]==4:
                             self.assertEqual(msg,frame(4,3,bytes([expected])))
                             return
-                for t,want in [(270,0),(280,1),(270,1),(260,0),(300,1),(None,0)]:
+                for t,want in [(149,0),(150,1),(131,1),(130,0),(151,1),(None,0)]:
                     check(t,want)
 
     def test_daylight_hysteresis(self):

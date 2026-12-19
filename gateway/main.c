@@ -172,10 +172,11 @@ static void command(const char *s) {
     else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
 }
 // Tenths of a degree. Test output only: CONTROL is the onboard LED, never IN4.
+enum { FAN_ON_TENTHS=150, FAN_OFF_TENTHS=130 };
 static bool fan_demand(bool previous, int temp, bool valid) {
     if (!valid) return false;
-    if (temp>=280) return true;
-    if (temp<=260) return false;
+    if (temp>=FAN_ON_TENTHS) return true;
+    if (temp<=FAN_OFF_TENTHS) return false;
     return previous;
 }
 
@@ -185,7 +186,7 @@ static void fan_tick(void) {
     if (!out || !out->lighting || (!db && !bench_pending)) return;
     if (bench_pending) {
         // Explicit single-shot commissioning sequence, never stored in readings.
-        static const int steps[]={250,280,270,260};
+        static const int steps[]={120,FAN_ON_TENTHS,140,FAN_OFF_TENTHS};
         static unsigned index;
         if (index<sizeof(steps)/sizeof(*steps)) {
             int value=steps[index++];
