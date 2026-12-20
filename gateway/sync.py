@@ -1,4 +1,5 @@
 """Authenticated HTTPS transport for the real gateway. Demo data is never read."""
+import control
 import json
 import sqlite3
 import threading
@@ -78,28 +79,28 @@ def upload(stop):
             return None
     opener=urllib.request.build_opener(NoRedirect())
     cursor=int(CURSOR.read_text()) if CURSOR.exists() else 0
-    previous=None
     delay=1
     while not stop.wait(delay):
         try:
             with closing(sqlite3.connect(LIVE.as_uri()+'?mode=ro',uri=True)) as db:
                 rows, states=batch(db,cursor)
-            if not rows and previous==states:
-                delay=2
-                continue
-            body=json.dumps(dict(mode='live',rows=[r[1:] if r[-1] is not None else r[1:5] for r in rows],states=states),
+                report=control.feedback(db,int(time.time()))
+            body=json.dumps(dict(mode='live',report=report,rows=[r[1:] if r[-1] is not None else r[1:5] for r in rows],states=states),
                             separators=(',',':')).encode()
             req=urllib.request.Request(cfg['url'],data=body,headers={'Content-Type':'application/json',
                                       'Authorization':'Bearer '+cfg['token']})
             with opener.open(req,timeout=8) as res:
-                if res.status!=200 or json.load(res).get('accepted')!=len(rows):
+                reply=json.load(res)
+                if res.status!=200 or not isinstance(reply,dict) or reply.get('accepted')!=len(rows):
                     raise OSError('No acknowledgement')
             if rows:
                 cursor=rows[-1][0]
                 tmp=CURSOR.with_suffix('.tmp')
                 tmp.write_text(str(cursor))
                 tmp.replace(CURSOR)
-            previous=states
+            if 'desired' in reply:
+                with closing(sqlite3.connect(LIVE)) as db:
+                    control.apply(db,reply['desired'],int(time.time()))
             delay=.5 if len(rows)==32 else 2
         except (OSError,ValueError,sqlite3.Error) as exc:
             delay=min(30,max(3,delay*2))

@@ -122,6 +122,30 @@ class Gateway(unittest.TestCase):
             outdoor.close()
             self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
 
+    def test_remote_policy_and_sleep(self):
+        import control
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'output.db'
+            self.start(database=path)
+            room,balcony,output=self.connect(),self.connect(),self.connect()
+            room.sendall(frame(REG,1)+frame(DATA,1,struct.pack('!hH',170,450)))
+            balcony.sendall(frame(REG,2)+frame(DATA,2,struct.pack('!hHB',160,450,5)))
+            self.expect('DATA ESP001 17.0 C 45.0 %')
+            self.expect('DATA ESP002 16.0 C 45.0 %')
+            with sqlite3.connect(path) as db:
+                control.apply(db,dict(fan=2,start=20,lamp=77,sleep=1,until=int(time.time())+60,version=1),int(time.time()))
+            output.sendall(frame(REG,3)+frame(10,3,bytes([3])))
+            output.settimeout(4)
+            with output.makefile('rb') as stream:
+                light=stream.read(10)
+                self.assertEqual(light[3],11)
+                self.assertEqual(light[8]&127,0)
+                self.assertEqual(stream.read(13),frame(15,3,struct.pack('!hBB',170,2,20)))
+                output.sendall(frame(10,3,bytes([0,1,0]))+frame(13,3,bytes([2,2,20])))
+                self.expect('IN4 ESP003 ON')
+                self.assertEqual(control.feedback(db,int(time.time()))['2'][1:],[2,2,20])
+                db.close()
+
     def test_local_temperature_relay(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.start(database=Path(tmp)/'relay.db')

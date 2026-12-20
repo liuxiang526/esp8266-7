@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "storage.h"
 
-enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT, MOTOR, MOTOR_ACK, ROOM_TEMP };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT, MOTOR, MOTOR_ACK, ROOM_TEMP, FAN_POLICY };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -21,7 +21,7 @@ typedef struct {
     uint8_t buf[1024];
     bool sample;
     int temp, rh, led, light;
-    bool local_fan, motor_capable, lighting, daylight, fan_request, fan_init;
+    bool remote_fan, local_fan, motor_capable, lighting, daylight, fan_request, fan_init;
     time_t sampled, sent;
     int target;
 } Client;
@@ -60,9 +60,32 @@ static Client *lookup(int id) {
         if (clients[i].fd>=0 && clients[i].id==id) return &clients[i];
     return NULL;
 }
+// Each output group has its own timestamp, so a lamp ACK cannot keep a stale fan online.
+static void feedback(int id,int a,int b,int c) {
+    if (!db) return;
+    char sql[160];
+    sqlite3_snprintf(sizeof(sql),sql,
+        "INSERT OR REPLACE INTO feedback VALUES(%d,unixepoch(),%d,%d,%d)",id,a,b,c);
+    if (sqlite3_exec(db,sql,NULL,NULL,NULL)!=SQLITE_OK) puts("Feedback write failed");
+}
+typedef struct { int fan,start,lamp,sleep; } Policy;
+static Policy policy;
+static void load_policy(void) {
+    policy=(Policy){0,18,-1,0};
+    if (!db) return;
+    sqlite3_stmt *stmt=NULL;
+    if (sqlite3_prepare_v2(db,"SELECT CASE WHEN fan=2 AND deadline<=unixepoch() THEN 1 ELSE fan END,"
+        "start,lamp,sleep FROM relay WHERE id=1",-1,&stmt,NULL)==SQLITE_OK &&
+        sqlite3_step(stmt)==SQLITE_ROW) {
+        policy=(Policy){sqlite3_column_int(stmt,0),sqlite3_column_int(stmt,1),
+                        sqlite3_column_int(stmt,2),sqlite3_column_int(stmt,3)};
+    }
+    sqlite3_finalize(stmt);
+}
 static void drop(Client *c, const char *why) {
     printf("OFFLINE ESP%03d %s\n",c->id,why);
     if (c->id) record(c->id,"offline",0,0,-1);
+    if (db && c->id==3) sqlite3_exec(db,"DELETE FROM feedback",NULL,NULL,NULL);
     close(c->fd);
     c->fd=-1;
 }
@@ -103,19 +126,23 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         printf("SENSOR_ERROR ESP%03d check D2, VCC, GND\n",id);
         break;
     case MOTOR_ACK:
-        if (id!=3 || !c->motor_capable || n!=1 || p[8]>2) return false;
+        if (id!=3 || !c->motor_capable || n!=(c->remote_fan?3:1) || p[8]>2) return false;
+        if (c->remote_fan && (p[9]>2 || p[10]<12 || p[10]>35)) return false;
+        feedback(2,p[8],c->remote_fan?p[9]:-1,c->remote_fan?p[10]:18);
         printf("IN4 ESP003 %s\n",p[8]==2?"ON":p[8]?"OFF":"INHIBITED");
         break;
     case LIGHT_ACK:
         if (id!=3) return false;
-        if (n==1 && p[8]<=2 && !c->lighting) {
-            c->local_fan=p[8]==2;
+        if (n==1 && p[8]<=3 && !c->lighting) {
+            c->remote_fan=p[8]==3;
+            c->local_fan=p[8]>=2;
             c->motor_capable=p[8]!=0;
             c->lighting=true;
             c->target=-1;
             break;
         }
         if (!c->lighting || n!=3 || p[8]>100 || p[9]>1 || p[10]>1) return false;
+        feedback(1,p[8],p[9],p[10]);
         printf("ACK ESP003 A=%u C=%u B=%u\n",p[8],p[9],p[10]);
         break;
     case ACK:
@@ -191,10 +218,17 @@ static void fan_tick(void) {
     Client *out=lookup(3), *room=lookup(1);
     if (!out || !out->lighting || (!db && !bench_pending)) return;
     if (out->local_fan) {
-        // Capability 2: only relay real ESP001 samples. Never send a motor command.
+        // Capability 3 adds an explicit mode and start temperature to the real sample.
         if (!db) return;
         bool fresh=room && room->sample && now()-room->sampled<TIMEOUT;
         uint16_t raw=fresh ? (uint16_t)room->temp : 0x7fff;
+        if (out->remote_fan) {
+            uint8_t packet[]={0xaa,0x55,1,FAN_POLICY,0,3,0,4,raw>>8,raw&255,policy.fan,policy.start,0};
+            packet[12]=check(packet,12);
+            if (send(out->fd,packet,sizeof(packet),MSG_NOSIGNAL)!=sizeof(packet))
+                drop(out,"fan policy failed");
+            return;
+        }
         uint8_t msg[]={0xaa,0x55,1,ROOM_TEMP,0,3,0,2,raw>>8,raw&255,0};
         msg[10]=check(msg,10);
         if (send(out->fd,msg,sizeof(msg),MSG_NOSIGNAL)!=sizeof(msg))
@@ -262,6 +296,8 @@ static void lighting_tick(void) {
         out->target+=delta>20 ? 20 : delta< -20 ? -20 : delta;
     int hour=(time(NULL)/3600+8)%24;
     bool night=fresh && sensor->light<15 && (hour>=22 || hour<6);
+    if (policy.lamp>=0) out->target=policy.lamp;
+    if (policy.sleep) { out->target=0; night=fresh && sensor->light<15; }
     uint8_t msg[]={0xaa,0x55,1,night?NIGHT:LIGHT,0,3,0,1,out->target|(fault?128:0),0};
     msg[9]=check(msg,9);
     if (send(out->fd,msg,sizeof(msg),MSG_NOSIGNAL)!=sizeof(msg)) {
@@ -327,6 +363,7 @@ int main(int argc, char **argv) {
                 for (int j=0;j<LIMIT;j++)
                     if (clients[j].fd>=0 && now()-clients[j].seen>=TIMEOUT)
                         drop(&clients[j],"heartbeat timeout");
+                load_policy();
                 lighting_tick();
                 fan_tick();
             }

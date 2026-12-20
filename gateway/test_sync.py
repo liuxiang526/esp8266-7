@@ -2,6 +2,7 @@ import sqlite3
 import unittest
 
 import sync
+import control
 from server import snapshot, Sessions
 from unittest.mock import patch
 
@@ -12,6 +13,27 @@ class SyncTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         sync.init(self.db)
         self.msg=dict(mode='live',rows=[[1,200,182,365]],states=[[1,200,'ok']])
+
+    def test_output_policy(self):
+        db=self.db
+        control.init(db)
+        report={'1':[100,40,0,1],'2':[100,1,0,18]}
+        control.exchange(db,report,100)
+        def change(key,value,version=0):
+            return control.change(db,dict(key=key,value=value,version=version),100)
+        self.assertIsNone(change('fan',2,1))
+        for key,value in [('fan',True),('lamp',101),('sleep',2),('start',11),('start',36),('other',0)]:
+            with self.assertRaises(ValueError):
+                change(key,value)
+        self.assertEqual(change('fan',2)['desired']['until'],700)
+        self.assertEqual(change('sleep',1,1)['desired']['lamp'],-1)
+        self.assertIsNone(change('lamp',60,2))
+        self.assertEqual(control.state(db,110)['desired']['fan'],1)
+        self.assertEqual(control.exchange(db,{},110)['fan'],1)
+        self.assertIsNone(change('fan',2,3))
+        self.assertEqual(change('fan',1,3)['desired']['fan'],1)
+        with self.assertRaises(ValueError):
+            control.exchange(db,{'2':[100,3,1,18]},101)
 
     def test_retries_and_stale_data(self):
         sync.receive(self.db,self.msg,201)

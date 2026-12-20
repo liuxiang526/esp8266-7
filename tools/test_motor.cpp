@@ -26,6 +26,23 @@ constexpr bool testGate() {
     g.receive(0xffffff00u,180);
     CHECK(g.tick(3743,true,false));
     CHECK(!g.tick(3744,true,false) && !g.valid);
+    g.receive(4000,140,2,18);
+    CHECK(g.tick(4001,true,false));
+    CHECK(!g.tick(4002,true,true));
+    g.receive(4100,260,1,18);
+    CHECK(!g.tick(4100,true,false));
+    g.receive(4200,200,0,21);
+    CHECK(!g.request);
+    g.receive(4300,210,0,21);
+    CHECK(g.request);
+    g.receive(4400,190,0,21);
+    CHECK(!g.request);
+    g.receive(4500,32767,2,18);
+    CHECK(!g.valid);
+    g.receive(4600,200,2,11);
+    CHECK(!g.valid);
+    g.receive(4700,200,3,20);
+    CHECK(!g.valid);
     return true;
 }
 static_assert(testGate(), "motor control failed");

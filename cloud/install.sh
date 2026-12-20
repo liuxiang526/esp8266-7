@@ -20,7 +20,7 @@ fi
 install -d -m 0700 -o "$account" -g "$account" "$home"
 dest=$(mktemp -d /opt/dorm-esp.XXXXXXXX)
 chmod 0755 "$dest"
-install -m 0644 gateway/{Makefile,main.c,storage.h,server.py,sync.py,monitor.py,nodes.py,discovery.py,index.html} cloud/publish.py "$dest/"
+install -m 0644 gateway/{Makefile,main.c,storage.h,server.py,control.py,sync.py,monitor.py,nodes.py,discovery.py,index.html} cloud/publish.py "$dest/"
 make -C "$dest" gateway
 python3 -m compileall -q "$dest"
 make_unit() {

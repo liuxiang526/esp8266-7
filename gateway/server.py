@@ -3,6 +3,7 @@ import os
 import base64
 import hashlib
 import sync
+import control
 import csv
 import monitor
 import discovery
@@ -157,8 +158,10 @@ class Handler(BaseHTTPRequestHandler):
                                           'application/json')
                 return self.send_error(401)
             with closing(sqlite3.connect(DB)) as db:
-                sync.receive(db,body,int(time.time()))
-            self.reply(json.dumps({'accepted':len(body['rows'])}).encode(),'application/json')
+                now=int(time.time())
+                sync.receive(db,body,now)
+                desired=control.exchange(db,body.get('report',{}),now)
+            self.reply(json.dumps(dict(accepted=len(body['rows']),desired=desired)).encode(),'application/json')
         except (ValueError,OverflowError,RecursionError):
             self.send_error(400)
         except sqlite3.Error:
@@ -176,6 +179,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.cloud_post()
         if self.role() != 'admin':
             return self.send_error(403)
+        if RECEIVER and self.path == '/api/control':
+            try:
+                size=int(self.headers.get('Content-Length','0'))
+                if not 0<size<=256 or self.headers.get_content_type()!='application/json':
+                    return self.send_error(400)
+                body=json.loads(self.rfile.read(size))
+                with closing(sqlite3.connect(DB)) as db:
+                    result=control.change(db,body,int(time.time()))
+                if result is None:
+                    return self.send_error(409)
+                return self.reply(json.dumps(result).encode(),'application/json')
+            except (ValueError,OverflowError,RecursionError):
+                return self.send_error(400)
+            except sqlite3.Error:
+                return self.send_error(503)
         if self.path == '/api/simulation' and MODE == 'demo' and simulation:
             try:
                 size = int(self.headers.get('Content-Length', '0'))
@@ -229,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = snapshot(db, now, WINDOWS[period])
                 monitor.overview(db,data)
                 add_discovery(data)
+                if RECEIVER:
+                    data['control']=control.state(db,now)
                 data.update(mode=MODE, role=role)
                 return self.reply(json.dumps(data).encode(), 'application/json')
         except sqlite3.Error:
@@ -274,6 +294,7 @@ def main():
         cfg=json.loads((DB.parent/'receiver.json').read_text())
         with closing(sqlite3.connect(DB)) as db:
             sync.init(db)
+            control.init(db)
             monitor.init(db)
         with ThreadingHTTPServer(('127.0.0.1',18091),Handler) as http:
             http.sessions=Sessions()

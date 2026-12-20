@@ -98,6 +98,24 @@ article:before{display:none}
  .bar button{padding:7px 9px;font-size:12px}
  #modal{padding:22px}
 }
+#controls{margin:25px 0 0}
+#controls .grid{margin-top:12px}
+#controls .chip{font-size:12px}
+#controls h2{font-size:17px}
+#controls h3{font-size:16px;margin:0}
+#controls .device{display:flex;align-items:center;gap:10px}
+.device svg{width:34px;height:34px;border-radius:12px;background:var(--badge);padding:6px;color:var(--a)}
+#controls .command{display:flex;gap:5px;flex-wrap:wrap;margin:16px 0}
+.command button{border:1px solid var(--line);font-size:13px;padding:7px 12px}
+.command [aria-pressed=true]{background:var(--badge);color:var(--a);border-color:var(--a);font-weight:bold}
+#controls button:disabled{cursor:default}
+#controls .setting{display:flex;align-items:center;gap:12px;min-height:38px;margin:12px 0}
+#controls input{accent-color:var(--a);flex:1;margin:0;padding:0}
+#controls output{font-weight:bold;color:var(--a);min-width:41px}
+#controls .note{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px;margin-top:12px}
+#notice03:not(:empty){color:var(--warm);margin:10px 0}
+#controls .grid article{min-width:0}
+#controls .chip.warn{color:var(--warm)}
 </style></head>
 <body><header><div class="bar"><div class="pair"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#1f716c"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="#91f5db" stroke-width="2.4" stroke-linejoin="round"/></svg>栖光 · 寝室</div><span id="mode"></span></div>
 <div class="actions"><button id="theme">深色模式</button><button id="settings" hidden>设备与阈值</button><button id="account">登录</button></div></div></header>
@@ -118,6 +136,33 @@ article:before{display:none}
 <div id="banner" role="status"></div>
 <div id="content" hidden>
 <div class="grid" id="cards"></div>
+<div id="controls" hidden>
+<div class="row"><h2>设备控制</h2><small id="link03"></small></div>
+<p id="notice03" role="status"></p>
+<div class="grid">
+<article>
+<div class="row"><div class="device"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 18h6m-5 3h4M9 15C0 7 10 0 15 4Q22 8 15 15Z"/></svg><h3>主灯</h3></div><span class="chip" id="lampAck"></span></div>
+<div class="command"><button id="lampAuto">自动调光</button><button id="lampOff">关灯</button><button id="lampManual">手动亮度</button></div>
+<label class="setting">亮度<input type="range" id="dim" min="0" max="100" value="60"><output id="dimVal" for="dim">60%</output></label>
+<p class="note" id="lampRule"></p>
+</article>
+<article>
+<div class="row"><div class="device"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 10C3 1 21-2 14 11C27 6 23 23 13 14C11 28-3 15 10 12Z"/></svg><h3>风扇</h3></div><span class="chip" id="fanAck"></span></div>
+<div class="command"><button id="fanAuto">自动温控</button><button id="fanOn">开启 10 分钟</button><button id="fanOff">关闭</button></div>
+<div class="setting"><span>启动温度</span><button id="dec" aria-label="降低启动温度">−</button><output id="start"></output><button id="inc" aria-label="提高启动温度">＋</button></div>
+<p class="note" id="fanRule"></p>
+</article>
+<article>
+<div class="row"><div class="device"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2A10 10 0 1 0 22 14 10 10 0 0 1 10 2Z"/></svg><h3>睡眠模式</h3></div><span class="chip" id="nightAck"></span></div>
+<div class="command"><button id="sleepOn">开启睡眠</button><button id="sleepOff">恢复照明</button></div>
+<p class="note">睡眠时关闭主灯，光照低于 15% 时点亮微光夜灯。风扇和报警保持原设置。</p>
+</article>
+<article>
+<div class="row"><div class="device"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4ZM10 20q2 3 4 0"/></svg><h3>环境报警</h3></div><span id="alarmAck" class="chip"></span></div>
+<div class="command"><button id="goLog">查看报警记录</button></div>
+<p class="note">IN2 独立报警。上方显示 ESP03 回报的输出电平和亮度，风扇没有转速反馈。</p>
+</article>
+</div></div>
 <section><div class="row"><div class="pair"><h2>环境趋势</h2><div class="pair" id="legend"></div></div>
 <nav class="tabs" aria-label="时间范围"><button data-r="10m" aria-pressed="true">10 分钟</button><button data-r="1h">1 小时</button><button data-r="24h">24 小时</button><button data-r="7d">7 天</button></nav></div>
 <div class="grid"><div class="plot"><div class="row"><b>温度 · °C</b><small id="tempInfo"></small></div><canvas id="temp" aria-label="温度曲线"></canvas></div>
@@ -178,9 +223,70 @@ $('peers').onclick=async e=>{
   setTimeout(refresh,350);
  }catch(err){$('notice').textContent='操作失败，请检查登录状态。';e.target.disabled=false}
 };
+let sending=false, dragging=false;
+function renderControl(){
+ const c=data.control;
+ $('controls').hidden=!c;
+ if(!c)return;
+ const d=c.desired,l=c.report['1'],f=c.report['2'],admin=data.role==='admin';
+ const can=admin&&!sending, hasFan=f&&f[2]>=0;
+ const text=(id,v)=>$(id).textContent=v;
+ const status=(id,v,warn)=>{text(id,v);$(id).classList.toggle('warn',!!warn)};
+ const option=(id,on,enabled)=>{
+  $(id).disabled=!can||!enabled;
+  $(id).setAttribute('aria-pressed',String(!!on));
+ };
+ text('link03','ESP03 · '+(l&&f?'在线':l||f?'部分回执缺失':'离线或等待回执')+' · '+(admin?'管理员':'只读'));
+ status('lampAck',l?'输出 '+l[1]+'%':'暂无回执',!l);
+ status('nightAck',l?'夜灯 '+(l[2]?'15%':'已关'):'暂无回执',!l);
+ status('alarmAck',l?(l[3]?'报警闪烁':'未触发'):'暂无回执',!l||l[3]);
+ status('fanAck',f?['保护停机','输出已关','输出已开'][f[1]]:'暂无回执',!f||!f[1]);
+ option('lampAuto',d.lamp===-1,l&&!d.sleep);
+ option('lampManual',d.lamp>0,l&&!d.sleep);
+ option('lampOff',d.lamp===0,l&&!d.sleep);
+ $('dim').disabled=!can||!l||!!d.sleep;
+ if(!dragging){
+  $('dim').value=d.sleep?0:d.lamp<0?(l?l[1]:0):d.lamp;
+  text('dimVal',$('dim').value+'%');
+ }
+ text('lampRule',d.sleep?'睡眠模式优先，已暂停主灯调节':d.lamp<0?'跟随阳台光照，达到 85% 时关灯。拖动滑块切换手动。':'目标亮度 '+d.lamp+'% · 选择自动调光恢复联动');
+ option('sleepOn',d.sleep,l);option('sleepOff',!d.sleep,l);
+ option('fanAuto',d.fan===0,hasFan&&f[1]);
+ option('fanOn',d.fan===2,hasFan&&f[1]&&d.fan!==2);
+ option('fanOff',d.fan===1,hasFan||d.fan===2);
+ $('inc').disabled=!can||!hasFan||!f[1]||d.fan!==0||d.start>=35;
+ $('dec').disabled=!can||!hasFan||!f[1]||d.fan!==0||d.start<=12;
+ text('start',d.start+'°C');
+ const pending=hasFan&&(f[2]!==d.fan||f[3]!==d.start);
+ text('fanRule',!hasFan?'等待支持温控的固件回执':pending?'等待 ESP03 确认设置':!f[1]?'请检查寝室温度数据和急停按钮':d.fan===2?'手动运行至 '+fmt(d.until,1)+'，到时关闭':d.fan===1?'已关闭，选择自动温控恢复联动':'寝室达到 '+d.start+'°C 开启，降至 '+(d.start-2)+'°C 关闭');
+}
+async function updateOutput(key,value){
+ if(sending||!data?.control||data.role!=='admin')return;
+ const version=data.control.desired.version;
+ sending=true;
+ renderControl();
+ $('notice03').textContent='正在提交…';
+ try{
+  const res=await fetch('/api/control',{method:'POST',headers:{...auth(),'Content-Type':'application/json'},
+   body:JSON.stringify({key,value,version}),signal:AbortSignal.timeout(7000)});
+  $('notice03').textContent=res.ok?'设置已保存，输出状态以设备回执为准。':res.status===409?'设备状态已变化，请刷新后重试。':'未能保存，请检查登录权限。';
+ }catch(e){$('notice03').textContent='未收到服务器回应，请核对刷新后的设置。'}
+ finally{await refresh();sending=false;if(data)renderControl()}
+}
+for(const [id,key,value] of [['lampAuto','lamp',-1],['lampOff','lamp',0],['fanOn','fan',2],['fanOff','fan',1],['fanAuto','fan',0],['sleepOn','sleep',1],['sleepOff','sleep',0]]){
+ $(id).onclick=()=>updateOutput(key,value);
+}
+$('lampManual').onclick=()=>updateOutput('lamp',Number($('dim').value)||60);
+$('dim').oninput=()=>{dragging=true;$('dimVal').textContent=$('dim').value+'%'};
+$('dim').onchange=()=>{dragging=false;updateOutput('lamp',Number($('dim').value))};
+$('dim').onblur=$('dim').onpointercancel=()=>{dragging=false};
+$('inc').onclick=()=>updateOutput('start',data.control.desired.start+1);
+$('dec').onclick=()=>updateOutput('start',data.control.desired.start-1);
+$('goLog').onclick=()=>$('alarms').click();
 function render(){
  if(!data)return;
  const css=getComputedStyle(document.documentElement);colors=['--a','--b'].map(v=>css.getPropertyValue(v).trim());
+ renderControl();
  const {devices,settings:s,alarms}=data;labels=s.names;
  if(remote)$('discovery').hidden=true;
  else discoveryPanel(devices);

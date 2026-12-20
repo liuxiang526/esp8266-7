@@ -11,6 +11,9 @@ static void storage_open(const char *path) {
         "CREATE INDEX IF NOT EXISTS samples ON readings(node,ts);"
         "CREATE TABLE IF NOT EXISTS devices("
         " node INTEGER PRIMARY KEY, seen INTEGER, state TEXT);"
+        "CREATE TABLE IF NOT EXISTS relay(id INTEGER PRIMARY KEY,fan INTEGER,start INTEGER,lamp INTEGER,sleep INTEGER,deadline INTEGER);"
+        "CREATE TABLE IF NOT EXISTS feedback(id INTEGER PRIMARY KEY,ts INTEGER,a INTEGER,b INTEGER,c INTEGER);"
+        "DELETE FROM feedback;DELETE FROM relay;"
         "UPDATE devices SET state='offline';";
     if (sqlite3_open(path,&db)!=SQLITE_OK ||
         sqlite3_exec(db,schema,NULL,NULL,NULL)!=SQLITE_OK) {
