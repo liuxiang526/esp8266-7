@@ -10,7 +10,7 @@ void updateMotor(bool linked) {
     digitalWrite(fan,run?HIGH:LOW);
 }
 uint8_t motorState() {
-    return !motor.armed ? 0 : digitalRead(fan)==HIGH ? 2 : 1;
+    return !motor.valid ? 0 : digitalRead(fan)==HIGH ? 2 : 1;
 }
 uint32_t lastCommand;
 bool active=false, blink=false;

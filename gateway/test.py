@@ -126,8 +126,8 @@ class Gateway(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.start(database=Path(tmp)/'motor.db')
             room, output = self.connect(), self.connect()
-            room.sendall(frame(REG,1)+frame(DATA,1,struct.pack('!hH',150,450)))
-            self.expect('DATA ESP001 15.0 C 45.0 %')
+            room.sendall(frame(REG,1)+frame(DATA,1,struct.pack('!hH',180,450)))
+            self.expect('DATA ESP001 18.0 C 45.0 %')
             output.sendall(frame(REG,3)+frame(10,3,bytes([1])))
             output.settimeout(4)
             with output.makefile('rb') as stream:
@@ -141,7 +141,7 @@ class Gateway(unittest.TestCase):
                     output.sendall(frame(13,3,bytes([0])))
                     if value==1:
                         room.sendall(frame(6,1))
-                self.expect('IN4 ESP003 LOCKED')
+                self.expect('IN4 ESP003 INHIBITED')
 
     def test_fan_preview(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -161,7 +161,7 @@ class Gateway(unittest.TestCase):
                         if msg[3]==4:
                             self.assertEqual(msg,frame(4,3,bytes([expected])))
                             return
-                for t,want in [(149,0),(150,1),(131,1),(130,0),(151,1),(None,0)]:
+                for t,want in [(179,0),(180,1),(161,1),(160,0),(181,1),(None,0)]:
                     check(t,want)
 
     def test_daylight_hysteresis(self):

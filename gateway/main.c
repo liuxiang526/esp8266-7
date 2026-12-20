@@ -104,7 +104,7 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         break;
     case MOTOR_ACK:
         if (id!=3 || !c->motor_capable || n!=1 || p[8]>2) return false;
-        printf("IN4 ESP003 %s\n",p[8]==2?"ON":p[8]?"ARMED_OFF":"LOCKED");
+        printf("IN4 ESP003 %s\n",p[8]==2?"ON":p[8]?"OFF":"INHIBITED");
         break;
     case LIGHT_ACK:
         if (id!=3) return false;
@@ -177,7 +177,7 @@ static void command(const char *s) {
     else printf("SENT ESP003 LED %s\n",frame[8]?"ON":"OFF");
 }
 // Tenths of a degree. CONTROL drives only the onboard LED. MOTOR requires a physical enable.
-enum { FAN_ON_TENTHS=150, FAN_OFF_TENTHS=130 };
+enum { FAN_ON_TENTHS=180, FAN_OFF_TENTHS=160 };
 static bool fan_demand(bool previous, int temp, bool valid) {
     if (!valid) return false;
     if (temp>=FAN_ON_TENTHS) return true;
@@ -191,7 +191,7 @@ static void fan_tick(void) {
     if (!out || !out->lighting || (!db && !bench_pending)) return;
     if (bench_pending) {
         // Explicit single-shot commissioning sequence, never stored in readings.
-        static const int steps[]={120,FAN_ON_TENTHS,140,FAN_OFF_TENTHS};
+        static const int steps[]={150,FAN_ON_TENTHS,170,FAN_OFF_TENTHS};
         static unsigned index;
         if (index<sizeof(steps)/sizeof(*steps)) {
             int value=steps[index++];
