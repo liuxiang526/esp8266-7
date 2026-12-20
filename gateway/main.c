@@ -116,7 +116,7 @@ static bool handle(Client *c, const uint8_t *p, int n) {
             break;
         }
         if (!c->lighting || n!=3 || p[8]>100 || p[9]>1 || p[10]>1) return false;
-        printf("ACK ESP003 A=%u C=%u D=%u\n",p[8],p[9],p[10]);
+        printf("ACK ESP003 A=%u C=%u B=%u\n",p[8],p[9],p[10]);
         break;
     case ACK:
         if (id!=3 || n!=1 || p[8]>1) return false;

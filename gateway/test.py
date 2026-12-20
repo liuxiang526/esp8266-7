@@ -116,7 +116,7 @@ class Gateway(unittest.TestCase):
         with output.makefile('rb') as stream:
             self.assertEqual(stream.read(10),frame(9,3,bytes([40])))
             output.sendall(frame(10,3,bytes([40,0,0])))
-            self.expect('ACK ESP003 A=40 C=0 D=0')
+            self.expect('ACK ESP003 A=40 C=0 B=0')
             outdoor.sendall(frame(6,2,bytes([25])))
             self.assertEqual(stream.read(10),frame(9,3,bytes([60|128])))
             outdoor.close()

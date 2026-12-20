@@ -3,7 +3,7 @@
 
 #include "motor_gate.h"
 namespace outputs {
-constexpr uint8_t lamp=D5, spare=D6, night=D7, fan=D1, alarm=D2;
+constexpr uint8_t lamp=D5, alarm=D6, night=D7, fan=D1;
 MotorGate motor;
 void updateMotor(bool linked) {
     bool run=motor.tick(millis(),linked,digitalRead(D3)==LOW);
@@ -19,7 +19,6 @@ void off() {
     motor.revoke(millis());
     analogWrite(lamp,0);
     analogWrite(night,0);
-    digitalWrite(spare,LOW);
     digitalWrite(alarm,LOW);
     digitalWrite(fan,LOW);
     level=0;
@@ -27,7 +26,7 @@ void off() {
 }
 void begin() {
     pinMode(D3,INPUT_PULLUP);
-    for (auto pin : {fan,spare,lamp,night,alarm}) {
+    for (auto pin : {fan,lamp,night,alarm}) {
         digitalWrite(pin,LOW);
         pinMode(pin,OUTPUT);
     }
@@ -42,8 +41,8 @@ void set(uint8_t value,bool dimNight) {
     digitalWrite(alarm,blink ? HIGH : LOW);
     lastCommand=millis();
     active=true;
-    Serial.printf("ESP003 A=%u%% B=off C=%u%% IN4=%u alarm=%s\n",unsigned(level),
-                  dimNight ? 15u : 0u,unsigned(motorState()),blink?"blink":"off");
+    Serial.printf("ESP003 A=%u%% B=%s C=%u%% IN4=%u\n",unsigned(level),
+                  blink?"blink":"off",dimNight ? 15u : 0u,unsigned(motorState()));
 }
 // Local bench test only. Sample pin levels, never energize the motor.
 void bench() {
