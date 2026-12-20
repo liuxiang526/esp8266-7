@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>双节点环境监测</title>
+<title>栖光 · 寝室环境监测</title>
 <style>
 :root{--bg:#f1f5f6;--card:#fff;--ink:#152d38;--muted:#59717b;--line:#dfe8eb;--a:#008475;--b:#7253c4;--warm:#994800;--tint:#fff1d9;--badge:#e1f6ef}
 :root.dark{color-scheme:dark;--bg:#0c1821;--card:#142733;--ink:#edf7fa;--muted:#aac0cc;--line:#29414f;--a:#52d7be;--b:#bcabff;--warm:#ffd491;--tint:#46321c;--badge:#173e3b}
@@ -51,14 +51,74 @@ dialog{border-radius:20px;box-shadow:0 24px 80px #081a3040}
 dialog::backdrop{background:#0b1f2c80;backdrop-filter:blur(5px)}
 #form input{padding:12px}#submit{padding:11px}
 @media(max-width:520px){.bar{padding:14px 0}.bar,.intro{gap:12px}.tabs button{padding:6px 5px;font-size:13px}.sunValue{gap:8px}.row.meta{font-size:12px}.plot{margin-top:15px}#lightBox canvas{height:165px}}
+
+:root:not(.dark){--bg:#f3f6f5;--ink:#183735;--b:#376fc7;--muted:#506b6a}
+header{background:var(--card);color:var(--ink);border-bottom:1px solid var(--line)}
+header button,.intro button:not(.primary){background:var(--bg);border-color:transparent;color:var(--ink)}
+.brand{letter-spacing:1px}
+.chip,#mode{border-radius:18px;font-size:12px}
+.intro{position:relative;isolation:isolate;overflow:hidden;min-height:180px;background:linear-gradient(110deg,#082f36,#105058);color:white;border-radius:22px;padding:26px 34px;flex-direction:column;align-items:start;justify-content:center;gap:16px}
+.intro svg{position:absolute;right:0;bottom:0;width:55%;height:100%;z-index:-1}
+.intro h1{letter-spacing:1px;margin-bottom:4px}
+#clock{color:#c2ece4}
+.intro .primary{background:#a4f0da;color:#073e39;font-weight:bold}
+#cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#cards article{padding:20px;justify-content:space-between}
+article:before{display:none}
+.reading{display:flex;justify-content:space-between;align-items:center;margin:18px 0 6px;gap:7px}
+.reading small{display:block;margin-bottom:4px}
+.reading strong{font-size:clamp(25px,2.5vw,36px)}
+.reading>div{min-width:0}
+.meta{font-size:12px;gap:4px}
+#cards h2{font-size:16px;overflow-wrap:anywhere}
+#cards small{font-weight:400}
+.sunScale{height:9px;background:var(--glow);border-radius:8px;overflow:hidden;margin:9px 0 4px}
+.sunScale div{height:100%;border-radius:inherit;background:linear-gradient(90deg,#efae44,#ea8426)}
+.tabs [aria-pressed=true]{color:var(--a)}
+#modal{border:0;padding:30px}
+#modal h2{color:var(--a)}
+#form input{background:var(--bg)}
+#modal::backdrop{background:#06272c75;backdrop-filter:blur(3px)}
+@media(max-width:1000px){
+ #cards{grid-template-columns:1fr 1fr}
+ #cards article:last-child{grid-column:1/-1}
+ .intro svg{width:48%}
+}
+@media(max-width:700px){
+ #cards{grid-template-columns:1fr;gap:10px}
+ #cards article{padding:15px 17px}
+ .intro{padding:18px;min-height:166px;border-radius:17px}
+ .intro svg{height:68%;width:62%;opacity:.55;right:-44px}
+ #clock{font-size:12px;text-shadow:0 1px 3px #092c30}
+ .reading{margin:10px 0 2px;justify-content:start}
+ .reading>div{flex:1}
+ .reading strong{font-size:30px}
+ #cards .meta{margin-top:9px;padding-top:8px}
+ .bar .actions{margin-left:auto}
+ .bar button{padding:7px 9px;font-size:12px}
+ #modal{padding:22px}
+}
 </style></head>
-<body><header><div class="bar"><div class="pair"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#1f716c"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="#91f5db" stroke-width="2.4" stroke-linejoin="round"/></svg>寝室环境监测</div><span id="mode"></span></div>
+<body><header><div class="bar"><div class="pair"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect width="32" height="32" rx="9" fill="#1f716c"/><path d="M5 17h5l3-8 5 15 3-9 2 2h4" stroke="#91f5db" stroke-width="2.4" stroke-linejoin="round"/></svg>栖光 · 寝室</div><span id="mode"></span></div>
 <div class="actions"><button id="theme">深色模式</button><button id="settings" hidden>设备与阈值</button><button id="account">登录</button></div></div></header>
-<main><div class="row intro"><div><h1>环境概览</h1><p class="soft" id="clock">正在读取网关…</p></div><div class="actions"><button id="alarms">报警记录</button><button class="primary" id="export">↓ 导出 CSV</button></div></div>
+<main><div class="row intro"><svg viewBox="0 0 580 200" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#153455"/><stop offset="1" stop-color="#43858a"/></linearGradient><radialGradient id="halo"><stop stop-color="#ffe4a1" stop-opacity=".45"/><stop offset="1" stop-color="#ffc873" stop-opacity="0"/></radialGradient></defs>
+<rect x="204" y="8" width="254" height="166" rx="9" fill="#082d37"/><rect x="212" y="15" width="238" height="151" rx="4" fill="url(#sky)"/>
+<circle cx="387" cy="57" r="22" fill="#ffedbf"/><circle cx="397" cy="48" r="21" fill="#1e4460"/>
+<path fill="#fff4cd" d="M250 40h3v3h-3zM365 92h3v3h-3zM320 62h2v2h-2zM405 92h2v2h-2zM282 75h2v2h-2zM348 35h2v2h-2z"/>
+<path d="M212 145l50-47 43 23 45-19 38 20 62-27v69H212" fill="#265863"/>
+<path d="M212 155v-31h18v14h19v-27h41v38h26v-20h39v9h10v-23h31v33h14v-19h40v36H212" fill="#103943"/>
+<path d="M258 121h6m7 0h6m-19 10h6m110-7h6m2 11h6m35 4h6m-105 0h6" stroke="#ffc881" stroke-width="4"/><path stroke="#082d37" stroke-width="6" d="M332 12v156M208 91h244"/>
+<path d="M167 0h87l-13 65-13 36 19 68h-81l26-99zM421 0h64v176h-64l19-78z" fill="#256263"/><path d="M184 0h34l-17 84-12 94h-39zM467 0h23v171h-34l12-99z" fill="#184d52"/>
+<path d="M195 178h385v22H162" fill="#092d37"/><path stroke="#c59261" stroke-width="7" d="M226 176h354"/>
+<g id="glow"><ellipse cx="286" cy="136" rx="124" ry="84" fill="url(#halo)"/><path d="M253 111l-32 62h126l-31-62" fill="#ffdd8b" opacity=".15"/></g>
+<path d="M284 99v70m-24 0h48" stroke="#c59964" stroke-width="6"/><path id="shade" d="M266 65h36l16 48h-68z" fill="#ffda8c"/>
+<path d="M351 151h65v10h-65z" fill="#d39965"/><path d="M343 162h78v10h-78z" fill="#628b84"/><path fill="#a6d4c2" d="M385 129h21v16q-9 11-21 0z"/><circle cx="408" cy="137" r="6" stroke="#a6d4c2" stroke-width="3" fill="none"/>
+<path d="M512 145q-5-74-42-78 0 38 42 78M510 142q-5-78 37-95 0 48-37 95M511 147q15-57 55-53-11 36-55 53" fill="#6eae91"/><path d="M489 135h49l-7 38h-35z" fill="#e29b72"/></svg><div><h1>寝室环境概览</h1><p class="soft" id="clock">正在读取网关…</p></div><div class="actions"><button id="alarms">报警记录</button><button class="primary" id="export">↓ 导出 CSV</button></div></div>
 <div id="banner" role="status"></div>
 <div id="content" hidden>
 <div class="grid" id="cards"></div>
-<section><div class="row"><div class="pair"><h2>变化趋势</h2><div class="pair" id="legend"></div></div>
+<section><div class="row"><div class="pair"><h2>环境趋势</h2><div class="pair" id="legend"></div></div>
 <nav class="tabs" aria-label="时间范围"><button data-r="10m" aria-pressed="true">10 分钟</button><button data-r="1h">1 小时</button><button data-r="24h">24 小时</button><button data-r="7d">7 天</button></nav></div>
 <div class="grid"><div class="plot"><div class="row"><b>温度 · °C</b><small id="tempInfo"></small></div><canvas id="temp" aria-label="温度曲线"></canvas></div>
 <div class="plot"><div class="row"><b>相对湿度 · %</b><small id="rhInfo"></small></div><canvas id="rh" aria-label="湿度曲线"></canvas></div></div>
@@ -82,11 +142,18 @@ const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 let colors=[],labels=[],data,range='10m',request,edit=false;
 const fmt=(s,style=0)=>{const iso=new Date((s+28800)*1000).toISOString().replace('T',' ');return style===1?iso.slice(11,16):style===2?iso.slice(5,16):iso.slice(5,19)};
 const dot=i=>'<span style="--c:'+colors[i]+'"><i class="dot"></i>'+esc(labels[i])+'</span>';
-function dial(value,unit,title,max,color){
- const pos=Math.max(0,Math.min(100,value/max*100));
- return '<div class="dial"><svg viewBox="0 0 200 114" aria-hidden="true"><g fill="none" stroke-width="10" stroke-linecap="round"><path d="M15 99A85 85 0 0 1 185 99" stroke="var(--line)"/>'+
- (value==null?'':'<path d="M15 99A85 85 0 0 1 185 99" pathLength="100" stroke-dasharray="'+pos+' 100" stroke="'+color+'"/>')+
- '</g></svg><div><small>'+title+'</small><br><strong>'+(value==null?'—':value.toFixed(1))+'</strong><span class="unit">'+unit+'</span></div></div>';
+function reading(title,value,unit){
+ return '<div><small>'+title+'</small><strong>'+(value==null?'—':value.toFixed(1))+'</strong><span class="unit">'+unit+'</span></div>';
+}
+function lightCard(d){
+ const ts=d?.latest?.[0];
+ const valid=ts!=null && data.now-ts<=15 && ['ok','error'].includes(d.status) &&
+   Number.isFinite(d.light) && d.light>=0 && d.light<=100;
+ const value=valid?d.light:null;
+ return '<article><div class="row"><h2><span style="color:var(--sun)">☀</span>　相对光照</h2><small>ESP002</small></div>'+
+   '<div class="reading"><div><strong>'+(value??'—')+'</strong><span class="unit">%</span></div></div>'+
+   '<div class="sunScale"><div style="width:'+(value??0)+'%"></div></div>'+
+   '<div class="row meta"><span>光敏电阻 · 相对亮度</span><span>'+(valid?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
 }
 const kinds={temp_low:'温度偏低',temp_high:'温度偏高',rh_low:'湿度偏低',rh_high:'湿度偏高',offline:'设备离线',error:'温湿度故障'};
 function discoveryPanel(devices){
@@ -119,19 +186,16 @@ function render(){
  else discoveryPanel(devices);
  $('content').hidden=false;$('settings').hidden=data.role!=='admin';
  $('account').textContent=({admin:'管理员 · 退出',viewer:'访客 · 退出',guest:'登录'})[data.role];
- $('clock').textContent=fmt(data.now)+' 更新 · '+devices.filter(d=>d.status!=='offline').length+'/2 节点在线';
+ $('clock').textContent=fmt(data.now)+' 更新 · '+devices.filter(d=>['ok','error'].includes(d.status)).length+'/2 采集节点在线';
  $('legend').innerHTML=labels.map((_,i)=>dot(i)).join('');
  const pending=alarms.filter(a=>!a[3]);
  $('banner').textContent=pending.length?'待恢复 · '+pending.map(([n,k])=>labels[n-1]+' '+kinds[k]).join('　/　'):'';
  $('cards').innerHTML=devices.map((d,i)=>{
  const ok=d.status==='ok'&&d.latest, [ts,t,h]=ok?d.latest:[null,null,null];
- const lv=d.latest && data.now-d.latest[0]<=15 && ['ok','error'].includes(d.status) ? d.light : null;
- const light=d.id==='ESP002' ? '<div class="sunValue"><span>☀　相对光照</span>'+
- (lv==null?'<span style="flex:1"></span><span>暂无读数</span>':'<meter min="0" max="100" value="'+lv+'"></meter><strong>'+lv+'%</strong>')+'</div>' : '';
  const quality=!ok?({waiting:'等待采样',offline:'离线',error:'传感器故障'}[d.status]||'暂无数据'):
  [t<s.temp[0]?'偏冷':t>s.temp[1]?'偏热':'',h<s.rh[0]?'干燥':h>s.rh[1]?'潮湿':''].filter(Boolean).join(' · ')||'舒适';
- return '<article style="--c:'+colors[i]+'"><div class="row"><h2>'+dot(i)+'　<small>'+d.id+'</small></h2><span class="chip '+(quality==='舒适'?'':'warn')+'">'+(ok?'在线 · ':'')+quality+'</span></div><div class="metrics">'+dial(t,'°C','温度',50,colors[i])+dial(h,'%','相对湿度',100,colors[i])+'</div>'+light+'<div class="row meta"><span>今日均值 '+(d.today[0]==null?'—':d.today[0].toFixed(1)+' °C / '+d.today[1].toFixed(1)+'%')+'</span><span>'+(ts?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
- }).join('');
+ return '<article style="--c:'+colors[i]+'"><div class="row"><h2>'+dot(i)+'　<small>'+d.id+'</small></h2><span class="chip '+(quality==='舒适'?'':'warn')+'">'+(ok?'在线 · ':'')+quality+'</span></div><div class="reading">'+reading('温度',t,'°C')+reading('相对湿度',h,'%')+'</div><div class="row meta"><span>今日均值 '+(d.today[0]==null?'—':d.today[0].toFixed(1)+' °C / '+d.today[1].toFixed(1)+'%')+'</span><span>'+(ts?'采样 '+fmt(ts).slice(6):'暂无当前读数')+'</span></div></article>';
+ }).join('')+lightCard(devices.find(d=>d.id==='ESP002'));
  const [a,b]=devices.map(d=>d.status==='ok'?d.latest:null);
  $('diff').textContent=(a&&b?'当前温差 '+Math.abs(a[1]-b[1]).toFixed(1)+' °C　湿度差 '+Math.abs(a[2]-b[2]).toFixed(1)+' 个百分点　':'')+'共 '+devices.reduce((n,d)=>n+d.summary[0],0)+' 条记录 · 温湿度按已有数据展开';
  $('limits').textContent='当前阈值　'+s.temp.join(' – ')+' °C　/　'+s.rh.join(' – ')+'%';
