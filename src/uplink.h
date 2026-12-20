@@ -13,7 +13,7 @@ WiFiClient client;
 uint32_t lastTry, lastBeat, lastData, lastWifi;
 bool linked=false, led=false;
 uint32_t lastSyncRequest;
-uint8_t command[id==1?13:10], used=0;
+uint8_t command[id==1?13:11], used=0;
 
 void begin() {
     if (id==3) {
@@ -133,7 +133,7 @@ void tick(RoomClock &clock) {
         lastData=now-5000;
         Serial.printf("TCP ESP%03u connected\n",unsigned(id));
         if (id==3) {
-            const uint8_t ready=1;
+            const uint8_t ready=2;
             if (!sendFrame(10,&ready,1)) return;
         }
     }
@@ -149,7 +149,9 @@ void tick(RoomClock &clock) {
         int v=client.read();
         if (v<0) break;
         command[used++]=uint8_t(v);
-        if (used!=sizeof(command)) continue;
+        if (used<4) continue;
+        const uint8_t length=id==1 ? 13 : (command[3]==14 ? 11 : 10);
+        if (used!=length) continue;
         used=0;
         if (id==1) {
             if (!room_sync(&clock,command,millis())) {
@@ -161,14 +163,16 @@ void tick(RoomClock &clock) {
             Serial.printf("PC time %02u:%02u:%02u UTC+8\n",sec/3600,sec/60%60,sec%60);
             continue;
         }
-        const uint8_t prefix[]={0xaa,0x55,1,command[3],0,3,0,1};
+        const uint8_t prefix[]={0xaa,0x55,1,command[3],0,3,0,uint8_t(length-9)};
         uint8_t sum=0;
-        for (auto b:command) sum^=b;
+        for (uint8_t i=0;i<length;++i) sum^=command[i];
         bool valid=id==3 && !memcmp(command,prefix,8) && !sum;
-        if (valid && command[3]==12 && command[8]<=2) {
-            outputs::motor.receive(millis(),command[8]);
+        if (valid && command[3]==14) {
+            int16_t temp=int16_t((uint16_t(command[8])<<8)|command[9]);
+            outputs::motor.receive(millis(),temp);
             outputs::updateMotor(true);
             uint8_t status=outputs::motorState();
+            Serial.printf("TEMP relay tenths=%d local IN4=%u\n",int(temp),unsigned(status));
             if (!sendFrame(13,&status,1)) return;
             continue;
         }

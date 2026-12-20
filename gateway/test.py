@@ -122,6 +122,27 @@ class Gateway(unittest.TestCase):
             outdoor.close()
             self.assertEqual(stream.read(10),frame(9,3,bytes([128])))
 
+    def test_local_temperature_relay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.start(database=Path(tmp)/'relay.db')
+            room, output = self.connect(), self.connect()
+            room.sendall(frame(REG,1)+frame(DATA,1,struct.pack('!hH',-15,450)))
+            self.expect('DATA ESP001 -1.5 C 45.0 %')
+            output.sendall(frame(REG,3)+frame(10,3,bytes([2])))
+            output.settimeout(4)
+            with output.makefile('rb') as stream:
+                for t in (-15,32767):
+                    for _ in range(5):
+                        header=stream.read(8)
+                        self.assertEqual(len(header),8)
+                        msg=header+stream.read(header[7]+1)
+                        self.assertIn(header[3],(9,11,14))
+                        if header[3]==14:
+                            break
+                    self.assertEqual(msg,frame(14,3,struct.pack('!h',t)))
+                    if t==-15:
+                        room.sendall(frame(6,1))
+
     def test_motor_lease(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.start(database=Path(tmp)/'motor.db')

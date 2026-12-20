@@ -12,7 +12,7 @@
 #include <unistd.h>
 #include "storage.h"
 
-enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT, MOTOR, MOTOR_ACK };
+enum { REG=1, DATA, HEART, CONTROL, ACK, SENSOR_ERROR, CLOCK_REQUEST, CLOCK_REPLY, LIGHT, LIGHT_ACK, NIGHT, MOTOR, MOTOR_ACK, ROOM_TEMP };
 enum { LIMIT=64, TIMEOUT=15, HEADER=8, PAYLOAD=512 };
 typedef struct {
     int fd, id;
@@ -21,7 +21,7 @@ typedef struct {
     uint8_t buf[1024];
     bool sample;
     int temp, rh, led, light;
-    bool motor_capable, lighting, daylight, fan_request, fan_init;
+    bool local_fan, motor_capable, lighting, daylight, fan_request, fan_init;
     time_t sampled, sent;
     int target;
 } Client;
@@ -108,8 +108,9 @@ static bool handle(Client *c, const uint8_t *p, int n) {
         break;
     case LIGHT_ACK:
         if (id!=3) return false;
-        if (n==1 && p[8]<=1 && !c->lighting) {
-            c->motor_capable=p[8]==1;
+        if (n==1 && p[8]<=2 && !c->lighting) {
+            c->local_fan=p[8]==2;
+            c->motor_capable=p[8]!=0;
             c->lighting=true;
             c->target=-1;
             break;
@@ -189,6 +190,18 @@ static bool bench_pending;
 static void fan_tick(void) {
     Client *out=lookup(3), *room=lookup(1);
     if (!out || !out->lighting || (!db && !bench_pending)) return;
+    if (out->local_fan) {
+        // Capability 2: only relay real ESP001 samples. Never send a motor command.
+        if (!db) return;
+        bool fresh=room && room->sample && now()-room->sampled<TIMEOUT;
+        uint16_t raw=fresh ? (uint16_t)room->temp : 0x7fff;
+        uint8_t msg[]={0xaa,0x55,1,ROOM_TEMP,0,3,0,2,raw>>8,raw&255,0};
+        msg[10]=check(msg,10);
+        if (send(out->fd,msg,sizeof(msg),MSG_NOSIGNAL)!=sizeof(msg))
+            drop(out,"temperature relay failed");
+        return;
+    }
+    // Legacy firmware only.
     if (bench_pending) {
         // Explicit single-shot commissioning sequence, never stored in readings.
         static const int steps[]={150,FAN_ON_TENTHS,170,FAN_OFF_TENTHS};
